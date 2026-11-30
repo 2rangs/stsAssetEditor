@@ -8,6 +8,7 @@ import { buildCatalog, resolveImported, readAtlasText } from './catalog.js';
 import { ctexToBrowserImage } from './ctex.js';
 import { sceneRefs } from './godot.js';
 import { createProjectStore } from './projects.js';
+import { readSkeleton } from './spine-runtimes.js';
 import { buildModPck, installMod, uninstallMod, MARKER } from './modbuild.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -54,6 +55,25 @@ export function createApp({ root, webDir, pathOpts } = {}) {
     return send(res, 200, img.data, img.mime, { 'cache-control': 'max-age=86400' });
   }
 
+  // The original asset's animations (name, duration, events) — what the game will ask the replacement for.
+  const gameCache = new Map();
+  async function gameInfo(id) {
+    if (gameCache.has(id)) return gameCache.get(id);
+    const { g, a } = await asset(id);
+    const skel = await readPckFile(g.pck, await resolveImported(g.pck, a.skelPath));
+    const d = readSkeleton('4.2', skel, await readAtlasText(g.pck, a.atlasPath));
+    const info = {
+      animations: d.animations.map((an) => ({
+        name: an.name, duration: an.duration,
+        events: (an.timelines.find((t) => t.events)?.events || []).map((e) => ({ name: e.data.name, time: e.time, int: e.intValue, float: e.floatValue, string: e.stringValue, volume: e.volume, balance: e.balance })),
+      })),
+      eventDefs: d.events.map((e) => ({ name: e.name, int: e.intValue, float: e.floatValue, string: e.stringValue, audioPath: e.audioPath, volume: e.volume, balance: e.balance })),
+    };
+    gameCache.set(id, info);
+    return info;
+  }
+  const gameInfoOrNull = (id) => gameInfo(id).catch(() => null);
+
   async function refs(id) {
     const { g, a } = await asset(id);
     const bones = new Set(), slots = new Set();
@@ -77,10 +97,11 @@ export function createApp({ root, webDir, pathOpts } = {}) {
     const ids = Object.keys(project.replacements);
     if (!ids.length) throw new HttpError(400, '교체본이 하나도 없습니다. 에셋 화면에서 교체본을 먼저 올리세요.');
     const g = await game();
+    for (const aid of ids) await gameInfoOrNull(aid);
     const items = ids.map((aid) => {
       const asset = g.catalog.find((a) => a.id === aid);
       if (!asset) throw new HttpError(409, `현재 게임 버전에 없는 에셋입니다: ${aid}`);
-      return { asset, repl: store.loadReplacement(id, aid) };
+      return { asset, repl: store.loadReplacement(id, aid, gameCache.get(aid) ?? null) };
     });
     const out = buildDir(id);
     fs.rmSync(out, { recursive: true, force: true });
@@ -117,6 +138,7 @@ export function createApp({ root, webDir, pathOpts } = {}) {
       const id = a2;
       if (a3 === 'thumb') { const { a } = await asset(id); return sendOrig(res, id, path.posix.basename(a.pages[0])); }
       if (a3 === 'refs') return json(res, await refs(id));
+      if (a3 === 'game') return json(res, await gameInfo(id));
       if (a3 === 'orig' && a4) return sendOrig(res, id, a4);
     }
 
@@ -163,7 +185,7 @@ export function createApp({ root, webDir, pathOpts } = {}) {
           try { return json(res, { map: store.setAnimationMap(a2, a4, map) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
         }
         if (a5 && m === 'GET') {
-          const data = store.readReplacementFile(a2, a4, a5);
+          const data = store.readReplacementFile(a2, a4, a5, a5.endsWith('.skel') ? await gameInfoOrNull(a4) : null);
           const ext = path.extname(a5).toLowerCase();
           return send(res, 200, data, ext === '.png' ? 'image/png' : ext === '.atlas' ? 'text/plain; charset=utf-8' : 'application/octet-stream');
         }

@@ -152,3 +152,36 @@ test('transformSkeleton combines scale and animation map', { skip: !have }, () =
   const d = readSkeleton('4.2', out, atlas('4.2'));
   assert.ok(d.findAnimation('idle_loop'));
 });
+
+const GAME = {
+  animations: [
+    { name: 'idle_loop', duration: 2, events: [] },
+    { name: 'attack', duration: 1, events: [{ name: 'attack_slash_start', time: 0.5, int: 0, float: 0, string: null }] },
+    { name: 'hurt', duration: 1, events: [] },
+  ],
+  eventDefs: [{ name: 'attack_slash_start', int: 0, float: 0, string: null, audioPath: null }],
+};
+
+test('game events are copied at the same relative time into mapped animations', { skip: !have }, () => {
+  const out = transformSkeleton(read('4.2', 'hero-pro.skel'), atlas('4.2'), { map: { idle_loop: 'idle', attack: 'attack' }, game: GAME });
+  const d = readSkeleton('4.2', out, atlas('4.2'));
+  const S = loadRuntime('4.2');
+  const atk = d.findAnimation('attack');
+  const et = atk.timelines.find((t) => t instanceof S.EventTimeline);
+  const ev = et.events.find((e) => e.data.name === 'attack_slash_start');
+  assert.ok(ev, 'event copied');
+  assert.ok(Math.abs(ev.time - atk.duration * 0.5) < 1e-4);
+  assert.ok(d.findEvent('attack_slash_start'));
+  // the source animation of the same name in the file keeps its own events untouched elsewhere
+  assert.ok(d.findAnimation('idle'));
+});
+
+test('unmatched game animations fall back to the idle mapping', { skip: !have }, () => {
+  const out = transformSkeleton(read('4.2', 'hero-pro.skel'), atlas('4.2'), { map: { idle_loop: 'idle' }, game: GAME });
+  const d = readSkeleton('4.2', out, atlas('4.2'));
+  assert.equal(d.findAnimation('hurt').duration, d.findAnimation('idle').duration);
+  assert.equal(d.findAnimation('attack').duration, d.findAnimation('idle').duration);
+  // attack fell back to idle but still gets the game's hit event
+  const S = loadRuntime('4.2');
+  assert.ok(d.findAnimation('attack').timelines.some((t) => t instanceof S.EventTimeline));
+});

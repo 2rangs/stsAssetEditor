@@ -37,17 +37,57 @@ export function listAnimations(skel42, atlasText) {
 //  map:   { gameAnimationName: sourceAnimationName } — adds a copy of each source under the game name
 //         (replacing any animation already called that) and keeps every other animation as is.
 //  scale: uniform size factor (positions, sizes, translate keys, deforms).
-export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1 } = {}) {
+//  game:  { animations: [{ name, duration, events: [{ name, time, int, float, string, volume, balance }] }],
+//           eventDefs: [{ name, int, float, string, audioPath, volume, balance }] } from the original asset.
+//         With it, unmatched game animations fall back to the idle mapping, and the original's events
+//         (hit timing, sounds) are copied into each copy at the same relative time.
+export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null } = {}) {
   const S = loadRuntime('4.2');
   const data = readSkeleton('4.2', skel42, atlasText, scale);
-  const targets = Object.keys(map).filter((k) => map[k]);
+  const effective = effectiveMap(map, game, data.animations.map((a) => a.name));
+  const targets = Object.keys(effective);
+
+  if (game) {
+    for (const def of game.eventDefs || []) {
+      if (data.findEvent(def.name)) continue;
+      const e = new S.EventData(def.name);
+      e.intValue = def.int | 0; e.floatValue = def.float || 0; e.stringValue = def.string ?? null;
+      e.audioPath = def.audioPath ?? null; e.volume = def.volume ?? 1; e.balance = def.balance ?? 0;
+      data.events.push(e);
+    }
+  }
+  const gameAnim = (name) => game?.animations?.find((a) => a.name === name);
+
   const copies = targets.map((target) => {
-    const src = data.findAnimation(map[target]);
-    if (!src) throw new Error(`교체본에 "${map[target]}" 애니메이션이 없습니다`);
-    return new S.Animation(target, src.timelines, src.duration);
+    const src = data.findAnimation(effective[target]);
+    if (!src) throw new Error(`교체본에 "${effective[target]}" 애니메이션이 없습니다`);
+    const g = gameAnim(target);
+    if (!g || !g.events?.length) return new S.Animation(target, src.timelines, src.duration);
+    const gameNames = new Set(g.events.map((e) => e.name));
+    const own = src.timelines.find((t) => t instanceof S.EventTimeline)?.events.filter((e) => !gameNames.has(e.data.name)) || [];
+    const copied = g.events.map((ge) => {
+      const ev = new S.Event(g.duration > 0 ? (ge.time / g.duration) * src.duration : 0, data.findEvent(ge.name));
+      ev.intValue = ge.int | 0; ev.floatValue = ge.float || 0; ev.stringValue = ge.string ?? ev.data.stringValue;
+      ev.volume = ge.volume ?? 1; ev.balance = ge.balance ?? 0;
+      return ev;
+    });
+    const all = [...own, ...copied].sort((a, b) => a.time - b.time);
+    const et = new S.EventTimeline(all.length);
+    all.forEach((e, i) => et.setFrame(i, e));
+    return new S.Animation(target, [...src.timelines.filter((t) => !(t instanceof S.EventTimeline)), et], src.duration);
   });
   data.animations = [...data.animations.filter((a) => !targets.includes(a.name)), ...copies];
   return new Writer42(S, data).write();
+}
+
+// Map with fallbacks: every game animation without a choice plays the idle choice (or the file's first animation).
+export function effectiveMap(map, game, available) {
+  const out = Object.fromEntries(Object.entries(map || {}).filter(([, v]) => v));
+  if (!game) return out;
+  const fallback = out.idle_loop || Object.values(out)[0] || available[0];
+  if (!fallback) return out;
+  for (const g of game.animations) if (!out[g.name]) out[g.name] = fallback;
+  return out;
 }
 
 export const renameAnimations = (skel42, atlasText, map) => transformSkeleton(skel42, atlasText, { map });

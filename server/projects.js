@@ -106,17 +106,18 @@ export function createProjectStore(dir) {
   const atlasOf = (id, assetId) => rawFile(id, assetId, getProject(id).replacements[assetId].atlas).toString('utf8');
 
   // The skeleton as the game will get it: the uploaded/converted file with game-named animation copies added.
-  function mappedSkel(id, assetId) {
+  // `game` (optional): the original asset's animations/events, see transformSkeleton.
+  function mappedSkel(id, assetId, game = null) {
     const rep = getProject(id).replacements[assetId];
     const skel = rawFile(id, assetId, rep.skel);
     const map = rep.animationMap || {};
     const scale = rep.scale ?? 1;
-    return Object.keys(map).length || scale !== 1 ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale }) : skel;
+    return Object.keys(map).length || scale !== 1 || game ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game }) : skel;
   }
 
-  function readReplacementFile(id, assetId, name) {
+  function readReplacementFile(id, assetId, name, game = null) {
     const rep = getProject(id).replacements[assetId];
-    return rep && name === rep.skel ? mappedSkel(id, assetId) : rawFile(id, assetId, name);
+    return rep && name === rep.skel ? mappedSkel(id, assetId, game) : rawFile(id, assetId, name);
   }
 
   // The file's own animations (dropdown choices) and the current game-name → animation map.
@@ -155,11 +156,11 @@ export function createProjectStore(dir) {
   }
 
   // For the mod build: {skel (mapped), atlasText, pages: Buffer[] in atlas order}.
-  function loadReplacement(id, assetId) {
+  function loadReplacement(id, assetId, game = null) {
     const rep = getProject(id).replacements[assetId];
     if (!rep) throw new Error(`교체본 없음: ${assetId}`);
     return {
-      skel: mappedSkel(id, assetId),
+      skel: mappedSkel(id, assetId, game),
       atlasText: atlasOf(id, assetId),
       pages: rep.pages.map((pg) => rawFile(id, assetId, pg)),
     };

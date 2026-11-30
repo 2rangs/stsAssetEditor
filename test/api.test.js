@@ -80,7 +80,7 @@ test('project + replacement upload over HTTP', async () => {
   assert.deepEqual((await j('GET', '/api/projects/m1')).body.replacements, {});
 });
 
-test('build, install, status, uninstall over HTTP', { skip: !real }, async () => {
+test('build, install, status, uninstall over HTTP', { skip: !real || !fs.existsSync(new URL('../cache/fixtures/spine/4.1/hero-pro.skel', import.meta.url)) }, async () => {
   const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
   const mods = tmp();
   await j('PUT', '/api/config', { pckPath: real, modsDir: mods });
@@ -89,12 +89,8 @@ test('build, install, status, uninstall over HTTP', { skip: !real }, async () =>
   assert.equal(empty.status, 400);
   assert.match(empty.body.error, /교체본/);
 
-  const sk = Buffer.concat([Buffer.alloc(8, 1), Buffer.from([7]), Buffer.from('4.2.43'), Buffer.alloc(8)]);
-  const files = [
-    { name: 'h.skel', b64: sk.toString('base64') },
-    { name: 'h.atlas', b64: Buffer.from('h.png\nsize:4,4\nr\nbounds:0,0,4,4\n').toString('base64') },
-    { name: 'h.png', b64: solidPng(4, 4, [1, 2, 3, 255]).toString('base64') },
-  ];
+  const heroDir = new URL('../cache/fixtures/spine/4.1/', import.meta.url);
+  const files = ['hero-pro.skel', 'hero.atlas', 'hero.png'].map((name) => ({ name, b64: fs.readFileSync(new URL(name, heroDir)).toString('base64') }));
   const aid = encodeURIComponent('animations/characters/ironclad/ironclad_skel_data.tres');
   assert.equal((await j('PUT', `/api/projects/m2/replacements/${aid}`, { files })).body.ok, true);
 
@@ -162,4 +158,27 @@ test('animation map over HTTP', { skip: !fs.existsSync(new URL('../cache/fixture
   assert.deepEqual(put.body.map, { idle_loop: 'idle' });
   const bad = await j('PUT', `/api/projects/m5/replacements/${aid}/animations`, { map: { idle_loop: 'nope' } });
   assert.equal(bad.status, 400);
+});
+
+import { readSkeleton, loadRuntime } from '../server/spine-runtimes.js';
+
+test('served and built skeleton carry game events and fallbacks', { skip: !real || !fs.existsSync(new URL('../cache/fixtures/spine/4.1/hero-pro.skel', import.meta.url)) }, async () => {
+  const { j, base } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  await j('PUT', '/api/config', { pckPath: real });
+  await j('POST', '/api/projects', { id: 'm6' });
+  const dir = new URL('../cache/fixtures/spine/4.1/', import.meta.url);
+  const files = ['hero-pro.skel', 'hero.atlas', 'hero.png'].map((name) => ({ name, b64: fs.readFileSync(new URL(name, dir)).toString('base64') }));
+  const aid = encodeURIComponent('animations/characters/ironclad/ironclad_skel_data.tres');
+  await j('PUT', `/api/projects/m6/replacements/${aid}`, { files });
+  await j('PUT', `/api/projects/m6/replacements/${aid}/animations`, { map: { idle_loop: 'idle', attack: 'attack' } });
+
+  const game = await j('GET', `/api/assets/${aid}/game`);
+  assert.ok(game.body.animations.find((a) => a.name === 'attack').events.some((e) => e.name === 'attack_slash_start'));
+
+  const skel = (await j('GET', `/api/projects/m6/replacements/${aid}/hero-pro.skel`)).body;
+  const d = readSkeleton('4.2', skel, fs.readFileSync(new URL('hero.atlas', dir), 'utf8'));
+  for (const n of ['idle_loop', 'attack', 'attack_heavy', 'cast', 'die', 'hurt', 'low_health_loop', 'relaxed_loop']) assert.ok(d.findAnimation(n), n);
+  const S = loadRuntime('4.2');
+  const evs = d.findAnimation('attack').timelines.find((t) => t instanceof S.EventTimeline).events.map((e) => e.data.name);
+  assert.ok(evs.includes('attack_slash_start'), evs.join());
 });

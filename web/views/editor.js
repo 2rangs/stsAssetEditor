@@ -230,20 +230,27 @@ export async function renderEditor(view, assetId) {
       // First time: fill in suggestions so the game gets the right names without any clicks.
       return saveMap(suggestMapping(summaries.orig.animations, myNames));
     }
-    const origDur = Object.fromEntries(players.orig.skeleton.data.animations.map((a) => [a.name, a.duration]));
+    const game = await api('GET', `${assetUrl(asset.id)}/game`).catch(() => ({ animations: [] }));
+    const info = Object.fromEntries(game.animations.map((a) => [a.name, a]));
+    const fallback = map.idle_loop || Object.values(map)[0] || myNames[0];
     const rows = summaries.orig.animations.map((game) => {
       const sel = h('select', { 'aria-label': `${game}에 쓸 내 동작`, onchange: () => saveMap({ ...map, [game]: sel.value || null }) },
-        h('option', { value: '' }, '— 짝 없음 (게임에서 안 나옴) —'),
+        h('option', { value: '' }, `— 기본 동작으로 대체${fallback ? ` (${fallback})` : ''} —`),
         mine.map((a) => h('option', { value: a.name, selected: map[game] === a.name }, `${a.name} (${secs(a.duration)})`)));
+      const evCount = info[game]?.events?.length || 0;
       return h('tr', { class: map[game] ? '' : 'unmatched' },
         h('th', { scope: 'row' }, h('button', { class: 'link', title: '이 동작 미리보기', onclick: () => { animSel.value = game; setAnimation(game); } }, `▶ ${game}`),
-          h('span', { class: 'muted' }, ` ${secs(origDur[game] || 0)}`)),
+          h('span', { class: 'muted' }, ` ${secs(info[game]?.duration || 0)}`),
+          evCount ? h('span', { class: 'ev', title: info[game].events.map((e) => `${e.name} @ ${e.time.toFixed(2)}초`).join('\n') }, ` ⚡ 타격 신호 ${evCount}개 복사`) : null),
         h('td', {}, sel));
     });
     const unmatched = summaries.orig.animations.filter((g) => !map[g]).length;
     matchBox.replaceChildren(
-      h('p', { class: unmatched ? 'warn' : 'okc' }, unmatched ? `게임 동작 ${unmatched}개에 짝이 없어요. 내 동작을 골라 주세요.` : '게임 동작이 모두 짝지어졌어요.'),
+      h('p', { class: unmatched ? 'warn' : 'okc' }, unmatched
+        ? `게임 동작 ${unmatched}개는 짝이 없어서 기본 동작(${fallback})으로 대신 나와요. 맞는 동작이 있으면 골라 주세요.`
+        : '게임 동작이 모두 짝지어졌어요.'),
       h('table', { class: 'match' }, h('thead', {}, h('tr', {}, h('th', {}, '게임 동작 (원본 길이)'), h('th', {}, '내 파일의 동작'))), h('tbody', {}, rows)),
+      h('p', { class: 'muted' }, '⚡ 원본의 타격·효과음 신호는 같은 비율 지점에 자동으로 복사됩니다.'),
       h('p', {}, h('button', { onclick: () => saveMap(suggestMapping(summaries.orig.animations, myNames)) }, '자동 추천으로 다시 맞추기')));
   }
 
