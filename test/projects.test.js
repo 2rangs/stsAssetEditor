@@ -90,3 +90,46 @@ test('3.8 upload is rejected with the supported versions', () => {
   assert.equal(r.ok, false);
   assert.match(r.errors.join(' '), /4\.0, 4\.1, 4\.2/);
 });
+
+import { listAnimations } from '../server/spine-convert.js';
+
+test('animation map is stored and applied to the skeleton served and built', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const up = s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  assert.equal(up.ok, true);
+  const before = s.getReplacementAnimations('my_mod', ASSET);
+  assert.ok(before.animations.some((a) => a.name === 'idle'));
+  assert.deepEqual(before.map, {});
+
+  s.setAnimationMap('my_mod', ASSET, { idle_loop: 'idle', die: 'fall', hurt: null });
+  assert.deepEqual(s.getProject('my_mod').replacements[ASSET].animationMap, { idle_loop: 'idle', die: 'fall' });
+
+  const atlasText = fs.readFileSync(new URL('hero.atlas', heroDir), 'utf8');
+  for (const skelBuf of [s.loadReplacement('my_mod', ASSET).skel, s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel')]) {
+    const names = listAnimations(skelBuf, atlasText).map((a) => a.name);
+    assert.ok(names.includes('idle_loop') && names.includes('die'), names.join());
+  }
+  // The dropdown still lists the file's own animations, not the renamed copies.
+  assert.ok(!s.getReplacementAnimations('my_mod', ASSET).animations.some((a) => a.name === 'idle_loop'));
+});
+
+test('animation map rejects animations the file does not have', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  assert.throws(() => s.setAnimationMap('my_mod', ASSET, { idle_loop: 'nope' }), /nope/);
+});
+
+import { readSkeleton } from '../server/spine-runtimes.js';
+
+test('scale is stored per replacement and applied to served and built skeletons', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  const atlasText = fs.readFileSync(new URL('hero.atlas', heroDir), 'utf8');
+  const width = (buf) => readSkeleton('4.2', buf, atlasText).defaultSkin.getAttachments().find((e) => e.attachment.width).attachment.width;
+  const w1 = width(s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel'));
+  assert.equal(s.setScale('my_mod', ASSET, 3), 3);
+  assert.ok(Math.abs(width(s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel')) - w1 * 3) < 1e-3);
+  assert.ok(Math.abs(width(s.loadReplacement('my_mod', ASSET).skel) - w1 * 3) < 1e-3);
+  assert.throws(() => s.setScale('my_mod', ASSET, 0), /배율/);
+  assert.throws(() => s.setScale('my_mod', ASSET, 500), /배율/);
+});

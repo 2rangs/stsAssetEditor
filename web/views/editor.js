@@ -1,6 +1,6 @@
 import { api, h, toast, state, onLeave, createProjectFlow, renderProjectPicker } from '../app.js';
 import { assetUrl, displayName, CATEGORY_LABEL } from './browser.js';
-import { compare, summarize } from './validate.js';
+import { compare, summarize, suggestMapping } from './validate.js';
 
 const IDLE_CANDIDATES = ['idle_loop', 'idle', 'Idle'];
 const basename = (p) => p.split('/').pop();
@@ -33,10 +33,36 @@ function setupBounds(player) {
   return { x: off.x, y: off.y, width: size.x, height: size.y };
 }
 
-// Same camera for both players so sizes are comparable. Ground (y = bottom of original) sits on the stage line.
+// Area an animation covers over its whole duration (sampled), so big moves like attacks are not cut off.
+function animationBounds(player, name) {
+  const data = player.skeleton.data;
+  const anim = name && data.findAnimation(name);
+  const sk = new spine.Skeleton(data);
+  const off = new spine.Vector2(), size = new spine.Vector2();
+  let box = null;
+  const steps = anim ? 16 : 0;
+  for (let i = 0; i <= steps; i++) {
+    sk.setToSetupPose();
+    if (anim) anim.apply(sk, 0, (anim.duration * i) / steps, false, null, 1, spine.MixBlend.setup, spine.MixDirection.mixIn);
+    sk.updateWorldTransform(spine.Physics ? spine.Physics.update : undefined);
+    sk.getBounds(off, size, []);
+    if (!isFinite(size.x) || !isFinite(size.y)) continue;
+    box = unionBounds(box, { x: off.x, y: off.y, width: size.x, height: size.y });
+  }
+  return box || setupBounds(player);
+}
+
+function unionBounds(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+}
+
+// Same camera for both players so sizes are comparable, big enough for both whole animations.
 function applyViewport(player, b) {
   player.config.viewport = {
-    x: b.x - b.width * 0.35, y: b.y - b.height * 0.2, width: b.width * 1.7, height: b.height * 1.5,
+    x: b.x - b.width * 0.08, y: b.y - b.height * 0.12, width: b.width * 1.16, height: b.height * 1.2,
     padLeft: 0, padRight: 0, padTop: 0, padBottom: 0, transitionTime: 0, animations: {},
   };
 }
@@ -82,22 +108,29 @@ export async function renderEditor(view, assetId) {
     playBtn.textContent = playing ? '일시정지' : '재생';
   } }, '일시정지');
   const checks = h('ul', { class: 'checks', 'aria-live': 'polite' });
+  const matchBox = h('div', { class: 'matching' });
+  const repUrl = () => `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`;
 
   onLeave(() => { for (const p of Object.values(players)) p?.dispose?.(); });
 
   function setAnimation(name) {
     current = name;
+    let box = null;
+    for (const [k, p] of Object.entries(players)) if (p) box = unionBounds(box, animationBounds(p, summaries[k].animations.includes(name) ? name : null));
+    if (box) for (const p of Object.values(players)) if (p) applyViewport(p, box);
     for (const [k, p] of Object.entries(players)) {
       if (!p) continue;
       const has = summaries[k].animations.includes(name);
       (k === 'orig' ? origMissing : replMissing).hidden = has;
-      (k === 'orig' ? origMissing : replMissing).textContent = has ? '' : `"${name}" 애니메이션이 없습니다`;
+      (k === 'orig' ? origMissing : replMissing).textContent = has ? ''
+        : k === 'repl' ? `"${name}"에 짝지은 동작이 없어요. 아래 '동작 매칭'에서 고르세요` : `원본에 "${name}" 동작이 없어요`;
       if (has) { p.setAnimation(name, true); if (playing) p.play(); else p.pause(); }
     }
   }
 
   function refreshAnimations() {
-    const names = [...new Set([...(summaries.orig?.animations || []), ...(summaries.repl?.animations || [])])];
+    // The game only plays its own animation names, so those are what we preview.
+    const names = summaries.orig?.animations?.length ? summaries.orig.animations : (summaries.repl?.animations || []);
     animSel.replaceChildren(...names.map((n) => h('option', { value: n, selected: n === current }, n)));
     animSel.disabled = !names.length;
     playBtn.disabled = !names.length;
@@ -123,7 +156,6 @@ export async function renderEditor(view, assetId) {
     const p = await mountPlayer(origEl, { skel: base + basename(asset.skelPath), atlas: base + basename(asset.atlasPath) });
     players.orig = p;
     summaries.orig = summarize(p.skeleton.data, (bounds = setupBounds(p)));
-    applyViewport(p, bounds);
     current = firstAnimation(summaries.orig.animations);
     refreshAnimations();
     setAnimation(current);
@@ -159,6 +191,62 @@ export async function renderEditor(view, assetId) {
     } catch (e) { toast(e.message, 'error'); }
   }
 
+  const secs = (d) => `${d.toFixed(2)}초`;
+
+  async function saveScale(scale) {
+    try { await api('PUT', `${repUrl()}/scale`, { scale: Math.round(scale * 1000) / 1000 }); }
+    catch (e) { toast(e.message, 'error'); }
+    await state.loadProject();
+    await showReplacement();
+  }
+
+  function scaleControls(rep) {
+    const cur = rep.scale ?? 1;
+    const out = h('output', {}, `×${cur.toFixed(2)}`);
+    // Log slider: ×0.05 … ×20.
+    const range = h('input', { type: 'range', min: -3, max: 3, step: 0.01, 'aria-label': '교체본 크기' });
+    range.value = String(Math.log10(cur) * 2.3);
+    range.addEventListener('input', () => { out.textContent = `×${(10 ** (range.value / 2.3)).toFixed(2)}`; });
+    range.addEventListener('change', () => saveScale(10 ** (range.value / 2.3)));
+    return h('div', { class: 'scale' },
+      h('label', {}, '크기 ', range, ' ', out),
+      h('button', { onclick: () => {
+        const rawHeight = summaries.repl ? summaries.repl.height / cur : 0;
+        if (rawHeight > 0 && summaries.orig) saveScale(summaries.orig.height / rawHeight);
+      } }, '원본 키에 맞추기'));
+  }
+
+  async function saveMap(map) {
+    await api('PUT', `${repUrl()}/animations`, { map });
+    await state.loadProject();
+    await showReplacement();
+  }
+
+  async function renderMatching(rep) {
+    if (!rep || !summaries.orig) { matchBox.replaceChildren(); return; }
+    const { animations: mine, map } = await api('GET', `${repUrl()}/animations`);
+    const myNames = mine.map((a) => a.name);
+    if (rep.animationMap === undefined) {
+      // First time: fill in suggestions so the game gets the right names without any clicks.
+      return saveMap(suggestMapping(summaries.orig.animations, myNames));
+    }
+    const origDur = Object.fromEntries(players.orig.skeleton.data.animations.map((a) => [a.name, a.duration]));
+    const rows = summaries.orig.animations.map((game) => {
+      const sel = h('select', { 'aria-label': `${game}에 쓸 내 동작`, onchange: () => saveMap({ ...map, [game]: sel.value || null }) },
+        h('option', { value: '' }, '— 짝 없음 (게임에서 안 나옴) —'),
+        mine.map((a) => h('option', { value: a.name, selected: map[game] === a.name }, `${a.name} (${secs(a.duration)})`)));
+      return h('tr', { class: map[game] ? '' : 'unmatched' },
+        h('th', { scope: 'row' }, h('button', { class: 'link', title: '이 동작 미리보기', onclick: () => { animSel.value = game; setAnimation(game); } }, `▶ ${game}`),
+          h('span', { class: 'muted' }, ` ${secs(origDur[game] || 0)}`)),
+        h('td', {}, sel));
+    });
+    const unmatched = summaries.orig.animations.filter((g) => !map[g]).length;
+    matchBox.replaceChildren(
+      h('p', { class: unmatched ? 'warn' : 'okc' }, unmatched ? `게임 동작 ${unmatched}개에 짝이 없어요. 내 동작을 골라 주세요.` : '게임 동작이 모두 짝지어졌어요.'),
+      h('table', { class: 'match' }, h('thead', {}, h('tr', {}, h('th', {}, '게임 동작 (원본 길이)'), h('th', {}, '내 파일의 동작'))), h('tbody', {}, rows)),
+      h('p', {}, h('button', { onclick: () => saveMap(suggestMapping(summaries.orig.animations, myNames)) }, '자동 추천으로 다시 맞추기')));
+  }
+
   async function showReplacement() {
     players.repl?.dispose?.(); players.repl = null; summaries.repl = null;
     const rep = state.project?.replacements?.[asset.id];
@@ -166,7 +254,7 @@ export async function renderEditor(view, assetId) {
     replEl.replaceChildren();
     if (!rep) {
       replSide.replaceChildren(head, dropZone());
-      refreshAnimations(); renderChecks();
+      refreshAnimations(); renderChecks(); renderMatching(null);
       return;
     }
     const tools = h('div', { class: 'tools' },
@@ -176,16 +264,20 @@ export async function renderEditor(view, assetId) {
         await api('DELETE', `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`);
         await state.loadProject(); renderProjectPicker(); showReplacement();
       } }, '교체 해제'));
-    replSide.replaceChildren(head, tools, replEl, replMissing);
+    replSide.replaceChildren(head, tools, scaleControls(rep), replEl, replMissing);
     const rbase = `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}/`;
     try {
       const p = await mountPlayer(replEl, { skel: rbase + encodeURIComponent(rep.skel), atlas: rbase + encodeURIComponent(rep.atlas) });
       players.repl = p;
       summaries.repl = summarize(p.skeleton.data, setupBounds(p));
-      if (bounds) applyViewport(p, bounds);
+      if (rep.scale === undefined && summaries.orig && summaries.repl.height > 0) {
+        // First time: match the original's height so the character is the right size in combat.
+        return saveScale(summaries.orig.height / summaries.repl.height);
+      }
       refreshAnimations();
-      setAnimation(current && summaries.repl.animations.includes(current) ? current : current || firstAnimation(summaries.repl.animations));
+      setAnimation(current || firstAnimation(summaries.repl.animations));
       renderChecks();
+      await renderMatching(rep);
     } catch (e) {
       renderChecks([`교체본을 재생하지 못했습니다: ${e.message}`]);
     }
@@ -201,7 +293,7 @@ export async function renderEditor(view, assetId) {
     h('div', { class: 'controls' }, h('label', {}, '애니메이션', animSel), playBtn,
       state.project ? h('span', { class: 'muted' }, `모드 프로젝트: ${state.project.name}`) : h('button', { onclick: createProjectFlow }, '모드 프로젝트 만들기')),
     h('div', { class: 'panels' },
-      h('section', {}, h('h2', {}, '검사 결과'), checks),
+      h('section', {}, h('h2', {}, '동작 매칭'), matchBox, h('h2', {}, '검사 결과'), checks),
       h('section', {}, h('h2', {}, '원본 정보'),
         h('dl', { class: 'facts' },
           h('dt', {}, '경로'), h('dd', {}, asset.folder),

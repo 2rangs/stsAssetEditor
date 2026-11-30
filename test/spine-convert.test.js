@@ -100,3 +100,55 @@ for (const [ver, file] of [['4.1', 'hero-pro.skel'], ['4.1', 'hero-pro.json'], [
 test('rejects unsupported versions with a clear message', () => {
   assert.throws(() => convertTo42(Buffer.from('{"skeleton":{"spine":"3.8.99"}}'), ''), /3\.8.*지원하지 않습니다/);
 });
+
+import { renameAnimations, listAnimations } from '../server/spine-convert.js';
+
+test('renameAnimations adds game-named copies and keeps the originals', { skip: !have }, () => {
+  const src = read('4.2', 'hero-pro.skel');
+  const out = renameAnimations(src, atlas('4.2'), { idle_loop: 'idle', low_health_loop: 'idle', die: 'fall' });
+  const d = readSkeleton('4.2', out, atlas('4.2'));
+  const names = d.animations.map((a) => a.name);
+  for (const n of ['idle_loop', 'low_health_loop', 'die', 'idle', 'attack']) assert.ok(names.includes(n), n);
+  assert.equal(d.findAnimation('idle_loop').duration, d.findAnimation('idle').duration);
+  assert.equal(d.findAnimation('die').timelines.length, d.findAnimation('fall').timelines.length);
+});
+
+test('renameAnimations: a game name already present in the file is replaced by the mapped one', { skip: !have }, () => {
+  const out = renameAnimations(read('4.2', 'hero-pro.skel'), atlas('4.2'), { attack: 'run' });
+  const d = readSkeleton('4.2', out, atlas('4.2'));
+  assert.equal(d.animations.filter((a) => a.name === 'attack').length, 1);
+  assert.equal(d.findAnimation('attack').duration, d.findAnimation('run').duration);
+});
+
+test('renameAnimations rejects unknown source animation', { skip: !have }, () => {
+  assert.throws(() => renameAnimations(read('4.2', 'hero-pro.skel'), atlas('4.2'), { idle_loop: 'nope' }), /nope/);
+});
+
+test('listAnimations returns names and durations', { skip: !have }, () => {
+  const list = listAnimations(read('4.2', 'hero-pro.skel'), atlas('4.2'));
+  assert.ok(list.some((a) => a.name === 'idle' && a.duration > 0));
+});
+
+import { transformSkeleton } from '../server/spine-convert.js';
+
+test('transformSkeleton scales positions, sizes and translate keys', { skip: !have }, () => {
+  const src = read('4.2', 'hero-pro.skel');
+  const a = readSkeleton('4.2', src, atlas('4.2'));
+  const b = readSkeleton('4.2', transformSkeleton(src, atlas('4.2'), { scale: 0.5 }), atlas('4.2'));
+  const bone = a.bones.findIndex((x) => Math.abs(x.x) > 1);
+  assert.ok(Math.abs(b.bones[bone].x - a.bones[bone].x * 0.5) < 1e-3);
+  assert.ok(Math.abs(b.bones[bone].length - a.bones[bone].length * 0.5) < 1e-3);
+  const reg = (d) => d.defaultSkin.getAttachments().find((e) => e.attachment.width)?.attachment;
+  assert.ok(Math.abs(reg(b).width - reg(a).width * 0.5) < 1e-3);
+  const S = loadRuntime('4.2');
+  const tr = (d) => d.animations.flatMap((x) => x.timelines).find((t) => t instanceof S.TranslateTimeline);
+  assert.ok(Math.abs(tr(b).frames[1] - tr(a).frames[1] * 0.5) < 1e-3);
+  // Rotation/scale keys are unit-less and stay the same.
+  assert.equal(b.bones[bone].rotation, a.bones[bone].rotation);
+});
+
+test('transformSkeleton combines scale and animation map', { skip: !have }, () => {
+  const out = transformSkeleton(read('4.2', 'hero-pro.skel'), atlas('4.2'), { scale: 2, map: { idle_loop: 'idle' } });
+  const d = readSkeleton('4.2', out, atlas('4.2'));
+  assert.ok(d.findAnimation('idle_loop'));
+});

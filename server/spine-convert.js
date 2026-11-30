@@ -29,6 +29,29 @@ export function convertTo42(skel, atlasText) {
   return new Writer42(S, data).write();
 }
 
+export function listAnimations(skel42, atlasText) {
+  return readSkeleton('4.2', skel42, atlasText).animations.map((a) => ({ name: a.name, duration: a.duration }));
+}
+
+// Apply the editor's per-replacement settings to a 4.2 skeleton:
+//  map:   { gameAnimationName: sourceAnimationName } — adds a copy of each source under the game name
+//         (replacing any animation already called that) and keeps every other animation as is.
+//  scale: uniform size factor (positions, sizes, translate keys, deforms).
+export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1 } = {}) {
+  const S = loadRuntime('4.2');
+  const data = readSkeleton('4.2', skel42, atlasText, scale);
+  const targets = Object.keys(map).filter((k) => map[k]);
+  const copies = targets.map((target) => {
+    const src = data.findAnimation(map[target]);
+    if (!src) throw new Error(`교체본에 "${map[target]}" 애니메이션이 없습니다`);
+    return new S.Animation(target, src.timelines, src.duration);
+  });
+  data.animations = [...data.animations.filter((a) => !targets.includes(a.name)), ...copies];
+  return new Writer42(S, data).write();
+}
+
+export const renameAnimations = (skel42, atlasText, map) => transformSkeleton(skel42, atlasText, { map });
+
 // ---------------------------------------------------------------- binary output
 
 class Out {

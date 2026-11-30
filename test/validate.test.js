@@ -35,3 +35,34 @@ test('long bone lists are shortened', () => {
   const r = compare(sk({ bones: many }), sk({ bones: [] }), { bones: [], slots: [] });
   assert.match(r.info[0].detail, /외 10개$/);
 });
+
+import { suggestMapping } from '../web/views/validate.js';
+
+test('suggestMapping matches by meaning, not only exact names', () => {
+  const game = ['attack', 'attack_heavy', 'cast', 'die', 'hurt', 'idle_loop', 'low_health_loop', 'relaxed_loop'];
+  const mine = ['Idle', 'Attack_01', 'Attack_02', 'Hit', 'Death', 'Skill', 'walk'];
+  assert.deepEqual(suggestMapping(game, mine), {
+    attack: 'Attack_01', attack_heavy: 'Attack_02', cast: 'Skill', die: 'Death', hurt: 'Hit',
+    idle_loop: 'Idle', low_health_loop: 'Idle', relaxed_loop: 'Idle',
+  });
+});
+
+test('suggestMapping prefers exact names and leaves impossible ones empty', () => {
+  const m = suggestMapping(['idle_loop', 'die', 'hurt'], ['idle_loop', 'idle', 'jump']);
+  assert.equal(m.idle_loop, 'idle_loop');
+  assert.equal(m.die, null);
+  assert.equal(m.hurt, null);
+});
+
+test('suggestMapping falls back to idle for loops and to attack for heavy attack', () => {
+  const m = suggestMapping(['attack_heavy', 'relaxed_loop', 'die'], ['idle', 'attack', 'fall']);
+  assert.equal(m.attack_heavy, 'attack');
+  assert.equal(m.relaxed_loop, 'idle');
+  assert.equal(m.die, 'fall');
+});
+
+test('suggestMapping prefers the closest name when several match', () => {
+  const m = suggestMapping(['die', 'idle_loop'], ['crouch-from fall', 'fall', 'idle-from fall', 'idle']);
+  assert.equal(m.die, 'fall');
+  assert.equal(m.idle_loop, 'idle');
+});

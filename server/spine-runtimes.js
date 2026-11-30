@@ -32,9 +32,12 @@ export function atlasForData(S, atlasText) {
 }
 
 // Read skeleton data from binary (.skel) or JSON with the runtime of `version`.
-export function readSkeleton(version, skel, atlasText) {
+// `scale` uses the runtime's own load-time scaling (bone positions, lengths, attachment sizes, vertices,
+// translate keys, deforms...), the same thing Spine does for "scale on import".
+export function readSkeleton(version, skel, atlasText, scale = 1) {
   const S = loadRuntime(version);
   const loader = new S.AtlasAttachmentLoader(atlasForData(S, atlasText));
-  if (skel[0] === 0x7b) return new S.SkeletonJson(loader).readSkeletonData(skel.toString('utf8'));
-  return new S.SkeletonBinary(loader).readSkeletonData(new Uint8Array(skel));
+  const reader = skel[0] === 0x7b ? new S.SkeletonJson(loader) : new S.SkeletonBinary(loader);
+  reader.scale = scale;
+  return skel[0] === 0x7b ? reader.readSkeletonData(skel.toString('utf8')) : reader.readSkeletonData(new Uint8Array(skel));
 }

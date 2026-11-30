@@ -153,6 +153,15 @@ export function createApp({ root, webDir, pathOpts } = {}) {
           return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') }))));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'scale' && m === 'PUT') {
+          const { scale } = await readJson(req);
+          try { return json(res, { scale: store.setScale(a2, a4, scale) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
+        }
+        if (a5 === 'animations' && m === 'GET') return json(res, store.getReplacementAnimations(a2, a4));
+        if (a5 === 'animations' && m === 'PUT') {
+          const { map } = await readJson(req);
+          try { return json(res, { map: store.setAnimationMap(a2, a4, map) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
+        }
         if (a5 && m === 'GET') {
           const data = store.readReplacementFile(a2, a4, a5);
           const ext = path.extname(a5).toLowerCase();

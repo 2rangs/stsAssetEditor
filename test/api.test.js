@@ -148,3 +148,18 @@ test('rejects cross-origin and non-JSON mutations (CSRF)', async () => {
   assert.equal(await raw(base, 'POST', '/api/projects/x1/uninstall', { host, 'content-type': 'text/plain' }), 415);
   assert.equal(await raw(base, 'POST', '/api/projects', { host, origin: base, 'content-type': 'application/json' }, body), 200);
 });
+
+test('animation map over HTTP', { skip: !fs.existsSync(new URL('../cache/fixtures/spine/4.1/hero-pro.skel', import.meta.url)) }, async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  await j('POST', '/api/projects', { id: 'm5' });
+  const dir = new URL('../cache/fixtures/spine/4.1/', import.meta.url);
+  const files = ['hero-pro.skel', 'hero.atlas', 'hero.png'].map((name) => ({ name, b64: fs.readFileSync(new URL(name, dir)).toString('base64') }));
+  const aid = encodeURIComponent('animations/characters/ironclad/ironclad_skel_data.tres');
+  assert.equal((await j('PUT', `/api/projects/m5/replacements/${aid}`, { files })).body.ok, true);
+  const list = await j('GET', `/api/projects/m5/replacements/${aid}/animations`);
+  assert.ok(list.body.animations.some((a) => a.name === 'idle'));
+  const put = await j('PUT', `/api/projects/m5/replacements/${aid}/animations`, { map: { idle_loop: 'idle' } });
+  assert.deepEqual(put.body.map, { idle_loop: 'idle' });
+  const bad = await j('PUT', `/api/projects/m5/replacements/${aid}/animations`, { map: { idle_loop: 'nope' } });
+  assert.equal(bad.status, 400);
+});

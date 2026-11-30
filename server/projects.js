@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertModId } from './modbuild.js';
 import { atlasPages } from './godot.js';
-import { convertTo42, detectSpineVersion } from './spine-convert.js';
+import { convertTo42, detectSpineVersion, listAnimations, transformSkeleton } from './spine-convert.js';
 import { isPng } from './png.js';
 
 const SAFE_NAME = /^[^/\\]+$/;
@@ -97,23 +97,73 @@ export function createProjectStore(dir) {
     return p;
   }
 
-  function readReplacementFile(id, assetId, name) {
+  const rawFile = (id, assetId, name) => {
     const rep = getProject(id).replacements[assetId];
     const allowed = rep ? [rep.skel, rep.atlas, ...rep.pages] : [];
     if (!allowed.includes(name)) throw Object.assign(new Error(`파일 없음: ${name}`), { status: 404 });
     return fs.readFileSync(path.join(projDir(id), encodeAsset(assetId), name));
+  };
+  const atlasOf = (id, assetId) => rawFile(id, assetId, getProject(id).replacements[assetId].atlas).toString('utf8');
+
+  // The skeleton as the game will get it: the uploaded/converted file with game-named animation copies added.
+  function mappedSkel(id, assetId) {
+    const rep = getProject(id).replacements[assetId];
+    const skel = rawFile(id, assetId, rep.skel);
+    const map = rep.animationMap || {};
+    const scale = rep.scale ?? 1;
+    return Object.keys(map).length || scale !== 1 ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale }) : skel;
   }
 
-  // For the mod build: {skel, atlasText, pages: Buffer[] in atlas order}.
+  function readReplacementFile(id, assetId, name) {
+    const rep = getProject(id).replacements[assetId];
+    return rep && name === rep.skel ? mappedSkel(id, assetId) : rawFile(id, assetId, name);
+  }
+
+  // The file's own animations (dropdown choices) and the current game-name → animation map.
+  function getReplacementAnimations(id, assetId) {
+    const rep = getProject(id).replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    return { animations: listAnimations(rawFile(id, assetId, rep.skel), atlasOf(id, assetId)), map: rep.animationMap || {} };
+  }
+
+  function setAnimationMap(id, assetId, map) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    const have = new Set(listAnimations(rawFile(id, assetId, rep.skel), atlasOf(id, assetId)).map((a) => a.name));
+    const clean = {};
+    for (const [game, mine] of Object.entries(map || {})) {
+      if (!mine) continue;
+      if (!have.has(mine)) throw new Error(`교체본에 "${mine}" 애니메이션이 없습니다`);
+      clean[game] = mine;
+    }
+    rep.animationMap = clean;
+    save(p);
+    return clean;
+  }
+
+  const SCALE_MIN = 0.01, SCALE_MAX = 100;
+  function setScale(id, assetId, scale) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    const v = Number(scale);
+    if (!(v >= SCALE_MIN && v <= SCALE_MAX)) throw new Error(`배율은 ${SCALE_MIN}~${SCALE_MAX} 사이여야 합니다`);
+    rep.scale = v;
+    save(p);
+    return v;
+  }
+
+  // For the mod build: {skel (mapped), atlasText, pages: Buffer[] in atlas order}.
   function loadReplacement(id, assetId) {
     const rep = getProject(id).replacements[assetId];
     if (!rep) throw new Error(`교체본 없음: ${assetId}`);
     return {
-      skel: readReplacementFile(id, assetId, rep.skel),
-      atlasText: readReplacementFile(id, assetId, rep.atlas).toString('utf8'),
-      pages: rep.pages.map((pg) => readReplacementFile(id, assetId, pg)),
+      skel: mappedSkel(id, assetId),
+      atlasText: atlasOf(id, assetId),
+      pages: rep.pages.map((pg) => rawFile(id, assetId, pg)),
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale };
 }
