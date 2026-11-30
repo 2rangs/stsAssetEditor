@@ -14,5 +14,9 @@
     "@esotericsoftware/spine-player": "~4.2.120",
     "spine-core-40": "npm:@esotericsoftware/spine-core@^4.0.31",
     "spine-core-41": "npm:@esotericsoftware/spine-core@^4.1.56"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "zod": "^4.6.7"
   }
 }

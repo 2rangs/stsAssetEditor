@@ -47,10 +47,22 @@ export function listAnimations(skel42, atlasText) {
 //  motions: { animationName: [[x, y], ...] } — a drawn path (unscaled units, relative to the start) the body
 //         follows: along the path in the first half, hold, then back home; leaning with the direction.
 //         Applied to the bone named "body" (picture characters) or the root bone (rigs), or `motionBone`.
-export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null, effects = null, motions = null, motionBone = null } = {}) {
+//  customAnimations: { animationName: { keys: [{ bone, time, rotate?, x?, y?, scaleX?, scaleY? }] } } — keyframes
+//         (e.g. written by Claude from a description) that replace that animation. rotate: degrees added to the setup
+//         pose; x/y: offset (unscaled units); scaleX/Y: multiplier. The animation lasts the game duration.
+export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null, effects = null, motions = null, motionBone = null, customAnimations = null } = {}) {
   const S = loadRuntime('4.2');
   const data = readSkeleton('4.2', skel42, atlasText, scale);
   if (effects) addEffectPoints(S, data, effects, scale);
+  if (customAnimations) {
+    for (const [name, spec] of Object.entries(customAnimations)) {
+      const duration = game?.animations?.find((a) => a.name === name)?.duration;
+      const anim = buildKeyframeAnimation(S, data, name, spec?.keys || [], scale, duration);
+      if (!anim) continue;
+      data.animations = [...data.animations.filter((a) => a.name !== name), anim];
+      map = { ...map, [name]: name }; // the game name plays this animation (and gets the game's events)
+    }
+  }
   const effective = effectiveMap(map, game, data.animations.map((a) => a.name));
   const targets = Object.keys(effective);
 
@@ -114,6 +126,39 @@ function applyMotion(S, data, animName, points, scale, boneName) {
   if (typeof anim.setTimelines === 'function') anim.setTimelines(anim.timelines);
 }
 
+function buildKeyframeAnimation(S, data, name, keys, scale, targetDuration) {
+  const valid = keys.filter((k) => data.findBone(k.bone) && Number.isFinite(Number(k.time)));
+  if (!valid.length) return null;
+  const specEnd = Math.max(...valid.map((k) => Number(k.time)), 0.001);
+  const d = targetDuration > 0 ? targetDuration : specEnd;
+  const k = specEnd > d ? d / specEnd : 1; // keys past the game duration are compressed into it; shorter specs hold the last pose
+  const tracks = new Map(); // bone|prop → [[t, v...]]
+  const push = (bone, prop, t, v) => { const id = `${bone}|${prop}`; if (!tracks.has(id)) tracks.set(id, []); tracks.get(id).push([t, ...v]); };
+  for (const key of valid) {
+    const t = Number(key.time) * k;
+    if (Number.isFinite(key.rotate)) push(key.bone, 'rotate', t, [key.rotate]);
+    if (Number.isFinite(key.x) || Number.isFinite(key.y)) push(key.bone, 'translate', t, [(key.x || 0) * scale, (key.y || 0) * scale]);
+    if (Number.isFinite(key.scaleX) || Number.isFinite(key.scaleY)) push(key.bone, 'scale', t, [key.scaleX ?? 1, key.scaleY ?? 1]);
+  }
+  const rest = { rotate: [0], translate: [0, 0], scale: [1, 1] };
+  const timelines = [];
+  for (const [id, list] of tracks) {
+    const [boneName, prop] = id.split('|');
+    const bone = data.findBone(boneName).index;
+    list.sort((a, b) => a[0] - b[0]);
+    if (list[0][0] > 0) list.unshift([0, ...rest[prop]]);
+    if (list[list.length - 1][0] < d) list.push([d, ...list[list.length - 1].slice(1)]);
+    const T = { rotate: S.RotateTimeline, translate: S.TranslateTimeline, scale: S.ScaleTimeline }[prop];
+    const tl = new T(list.length, 0, bone);
+    list.forEach((f, i) => tl.setFrame(i, ...f));
+    timelines.push(tl);
+  }
+  // Keep the slots' visuals (attachment/colour/deform/draw order) from the existing animation of that name, if any.
+  const old = data.findAnimation(name);
+  const keepers = old ? old.timelines.filter((t) => !(t instanceof S.RotateTimeline || t instanceof S.TranslateTimeline || t instanceof S.TranslateXTimeline || t instanceof S.TranslateYTimeline || t instanceof S.ScaleTimeline || t instanceof S.ScaleXTimeline || t instanceof S.ScaleYTimeline || t instanceof S.EventTimeline) && t.getDuration() <= d) : [];
+  return new S.Animation(name, [...timelines, ...keepers], d);
+}
+
 export const EFFECT_BONE_PREFIX = 'fx_';
 
 function addEffectPoints(S, data, effects, scale) {
@@ -136,13 +181,17 @@ function addEffectPoints(S, data, effects, scale) {
   }
 }
 
-// Map with fallbacks: every game animation without a choice plays the idle choice (or the file's first animation).
+// Map with fallbacks: a game animation without a choice plays the file's animation of that name if there is one,
+// otherwise the idle choice (or the file's idle-like / first animation).
 export function effectiveMap(map, game, available) {
   const out = Object.fromEntries(Object.entries(map || {}).filter(([, v]) => v));
   if (!game) return out;
-  const fallback = out.idle_loop || Object.values(out)[0] || available[0];
-  if (!fallback) return out;
-  for (const g of game.animations) if (!out[g.name]) out[g.name] = fallback;
+  const fallback = out.idle_loop || available.find((n) => n === 'idle_loop') || available.find((n) => /idle/i.test(n)) || Object.values(out)[0] || available[0];
+  for (const g of game.animations) {
+    if (out[g.name]) continue;
+    if (available.includes(g.name)) out[g.name] = g.name; // the file already has it: keep it (and add the game's events)
+    else if (fallback) out[g.name] = fallback;
+  }
   return out;
 }
 

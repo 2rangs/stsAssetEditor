@@ -11,7 +11,7 @@ const DEFAULT_GAME = ['idle_loop', 'attack', 'attack_heavy', 'cast', 'hurt', 'di
 const base = (file) => path.posix.basename(file, path.posix.extname(file));
 
 // Keyframes per motion kind, as fractions of the animation's duration. t: 0..1.
-function motionFor(name) {
+export function motionFor(name) {
   const n = name.toLowerCase();
   if (n.includes('die') || n.includes('death')) return {
     rotate: [[0, 0], [0.55, 78], [1, 82]], translate: [[0, 0, 0], [0.55, 20, -10], [1, 24, -12]], alpha: [[0, 1], [0.5, 1], [1, 0]],

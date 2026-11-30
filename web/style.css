@@ -200,3 +200,17 @@ section.full { margin-top: 1rem; }
 
 .part-editor .adjust { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
 .part-editor .adj input[type=range] { width: 130px; vertical-align: middle; }
+
+/* Joint editor / talk panel */
+.drop.joint-editor { justify-content: flex-start; overflow: auto; z-index: 4; background: var(--panel); align-items: stretch; }
+.joint-body { display: flex; gap: .8rem; align-items: flex-start; flex-wrap: wrap; }
+.joint-svg { max-height: 300px; max-width: 60%; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 12px 12px; cursor: crosshair; touch-action: none; }
+.joint-svg .joint { fill: #fff; stroke: #000; stroke-width: 1; cursor: grab; }
+.joint-svg .joint.l { fill: #4cc9f0; } .joint-svg .joint.r { fill: #ff5a5f; }
+.joint-svg .joint.sel { stroke: var(--gold); stroke-width: 3; }
+.joint-svg .bone { stroke: var(--gold); opacity: .8; }
+.joint-list { display: flex; flex-wrap: wrap; gap: .25rem; max-width: 38%; }
+.joint-list .chip.set { border-color: var(--ok); }
+.talk textarea { width: 100%; }
+.talk .chips { display: flex; gap: .3rem; flex-wrap: wrap; margin: .4rem 0; }
+.talk input[type=text] { width: auto; flex: 1; min-width: 240px; }

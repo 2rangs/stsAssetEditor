@@ -229,3 +229,39 @@ test('replacement files are also served under a versioned path (cache busting fo
   assert.equal(png.status, 200);
   assert.equal(png.type, 'image/png');
 });
+
+test('talk-to-animate: Claude keys become the served animation; key never echoed', { skip: !fs.existsSync(new URL('../cache/fixtures/spine/4.1/hero-pro.skel', import.meta.url)) }, async () => {
+  let seenBody = null;
+  const fakeClaude = http.createServer(async (req, res) => {
+    const chunks = []; for await (const c of req) chunks.push(c);
+    seenBody = JSON.parse(Buffer.concat(chunks));
+    const reply = { summary: '내려찍기', keys: [{ bone: 'root', time: 0, rotate: 0, x: null, y: null, scaleX: null, scaleY: null }, { bone: 'root', time: 0.2, rotate: -30, x: null, y: null, scaleX: null, scaleY: null }] };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: seenBody.model, content: [{ type: 'text', text: JSON.stringify(reply) }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+  });
+  await new Promise((r) => fakeClaude.listen(0, '127.0.0.1', r)); servers.push(fakeClaude);
+  const dir = tmp();
+  const server = createApp({ root: dir, webDir: dir, pathOpts: { platform: 'darwin', home: tmp(), env: {} }, claudeBaseURL: `http://127.0.0.1:${fakeClaude.address().port}` });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); servers.push(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, u, b) => { const r = await fetch(base + u, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); const ct = r.headers.get('content-type') || ''; return { status: r.status, body: ct.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) }; };
+
+  const put = await call('PUT', '/api/config', { anthropicApiKey: 'sk-ant-secret' });
+  assert.equal(put.body.claude.keySet, true);
+  assert.ok(!JSON.stringify(put.body).includes('sk-ant-secret'));
+  await call('POST', '/api/projects', { id: 'm8' });
+  const heroDir = new URL('../cache/fixtures/spine/4.1/', import.meta.url);
+  const files = ['hero-pro.skel', 'hero.atlas', 'hero.png'].map((name) => ({ name, b64: fs.readFileSync(new URL(name, heroDir)).toString('base64') }));
+  const aid = encodeURIComponent('animations/characters/ironclad/ironclad_skel_data.tres');
+  await call('PUT', `/api/projects/m8/replacements/${aid}`, { files });
+  const r = await call('POST', `/api/projects/m8/replacements/${aid}/ai-animate`, { animation: 'attack', description: '내려찍기' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.summary, '내려찍기');
+  assert.match(JSON.stringify(seenBody.messages), /내려찍기/);
+  const skel = (await call('GET', `/api/projects/m8/replacements/${aid}/hero-pro.skel`)).body;
+  const d = readSkeleton('4.2', skel, fs.readFileSync(new URL('hero.atlas', heroDir), 'utf8'));
+  const S = loadRuntime('4.2');
+  const rot = d.findAnimation('attack').timelines.find((t) => t instanceof S.RotateTimeline && t.boneIndex === 0);
+  assert.ok(rot && Array.from(rot.frames).includes(-30));
+  assert.equal((await call('PUT', `/api/projects/m8/replacements/${aid}/custom-animation`, { animation: 'attack', spec: null })).status, 200);
+});

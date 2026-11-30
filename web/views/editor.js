@@ -3,6 +3,7 @@ import { assetUrl, displayName, CATEGORY_LABEL } from './browser.js';
 import { compare, summarize, suggestMapping } from './validate.js';
 import { createPartsMap, regionOutlines } from './partsmap.js';
 import { createRepaintPanel } from './aipanel.js';
+import { jointEditor, coverageMask, createTalkPanel } from './puppet.js';
 
 const IDLE_CANDIDATES = ['idle_loop', 'idle', 'Idle'];
 const basename = (p) => p.split('/').pop();
@@ -556,14 +557,41 @@ export async function renderEditor(view, assetId) {
       h('strong', {}, `그림 ${images.length}장으로 캐릭터 만들기`),
       h('div', { class: 'thumbs' }, images.map((im) => h('figure', {}, h('img', { src: im.url, alt: '' }), h('figcaption', {}, im.name)))),
       images.length > 1 ? h('table', { class: 'match' }, h('tbody', {}, rows)) : h('p', { class: 'muted' }, '한 장이면 모든 동작에 이 그림을 쓰고, 동작마다 움직임(숨쉬기·돌진·피격·쓰러짐)을 자동으로 붙여요.'),
-      h('p', {}, h('button', { class: 'primary', onclick: async (e) => {
+      h('p', {}, h('button', { class: images.length === 1 ? '' : 'primary', onclick: async (e) => {
         e.target.disabled = true;
         const assign = Object.fromEntries(Object.entries(sels).map(([g, sel]) => [g, sel.value]).filter(([, v]) => v));
         try { await createCharacterFromImages(images, assign); } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
-      } }, '캐릭터 만들기'), ' ', h('button', { onclick: () => showReplacement() }, '취소')));
+      } }, images.length === 1 ? '간단히: 그림 통째로 움직이기' : '캐릭터 만들기'),
+      images.length === 1 ? [' ', h('button', { class: 'primary', onclick: () => openPuppet(images[0]) }, '관절 잡아서 움직이기 (Claude)')] : null,
+      ' ', h('button', { onclick: () => showReplacement() }, '취소')));
     replSide.querySelector('.drop')?.remove();
     replSide.append(panel);
   }
+
+  async function openPuppet(im) {
+    const img = new Image(); img.src = im.url; await img.decode();
+    const editor = jointEditor({
+      image: { name: im.name, b64: im.b64, url: im.url, width: img.naturalWidth, height: img.naturalHeight },
+      onCancel: () => showReplacement(),
+      onCreate: async (joints, facing) => {
+        const r = await api('PUT', `${repUrl()}/from-puppet`, { image: { name: im.name, b64: im.b64 }, joints, mask: coverageMask(img), facing });
+        if (!r.ok) throw new Error(r.errors.join('\n'));
+        await state.loadProject(); renderProjectPicker();
+        toast('관절대로 움직이는 캐릭터를 만들었어요. 아래 "말로 동작 만들기"로 동작을 만들어 보세요.');
+        await showReplacement();
+      },
+    });
+    replSide.querySelector('.drop')?.remove();
+    replSide.append(editor);
+  }
+
+  const talkPanel = createTalkPanel({
+    animations: () => summaries.orig?.animations || [],
+    rep: () => state.project?.replacements?.[asset.id],
+    repUrl,
+    onPreview: (n) => { animSel.value = n; setAnimation(n); },
+    onChange: async (n) => { await state.loadProject(); await showReplacement(); talkPanel.render(); animSel.value = n; setAnimation(n); },
+  });
 
   async function showReplacement() {
     players.repl?.dispose?.(); players.repl = null; summaries.repl = null;
@@ -625,11 +653,13 @@ export async function renderEditor(view, assetId) {
           h('dt', {}, '페이지'), h('dd', {}, asset.pages.map((p, i) => [i ? ', ' : '', h('a', { href: base + basename(p), target: '_blank' }, basename(p))])),
           h('dt', {}, '씬'), h('dd', {}, asset.scenes.join(', ') || '없음'),
           h('dt', {}, '이펙트 본/슬롯'), h('dd', {}, [...refs.bones, ...refs.slots].join(', ') || '없음')))),
+    h('section', { class: 'full' }, h('h2', {}, '말로 동작 만들기 (Claude)'), talkPanel.el),
     h('section', { class: 'full' }, h('h2', {}, 'AI로 다시 칠하기'), repaintPanel.el),
     h('section', { class: 'full' }, h('h2', {}, '부위 지도'), partsMap.el),
   );
   renderChecks();
   await loadOriginal().catch((e) => { origMissing.hidden = false; origMissing.textContent = `원본을 재생하지 못했습니다: ${e.message}`; });
   repaintPanel.render();
+  talkPanel.render();
   await showReplacement();
 }

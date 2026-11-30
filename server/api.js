@@ -10,6 +10,7 @@ import { sceneRefs } from './godot.js';
 import { createProjectStore } from './projects.js';
 import { readSkeleton } from './spine-runtimes.js';
 import { generateImages, DEFAULT_ENDPOINT, DEFAULT_MODEL } from './novelai.js';
+import { makeClaude, suggestJoints, writeAnimation, DEFAULT_CLAUDE_MODEL } from './claude.js';
 import { buildModPck, installMod, uninstallMod, MARKER } from './modbuild.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -17,7 +18,7 @@ const MAX_BODY = 200 * 1024 * 1024;
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_ENDPOINT } = {}) {
+export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_ENDPOINT, claudeBaseURL } = {}) {
   const configFile = path.join(root, 'config.json');
   const cacheDir = path.join(root, 'cache');
   const store = createProjectStore(path.join(root, 'projects'));
@@ -26,7 +27,11 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
   // Paths plus AI settings; the NovelAI token itself is never sent back to the browser.
   const paths = async () => {
     const cfg = loadConfig(configFile);
-    return { ...(await effectivePaths(configFile, pathOpts)), novelai: { tokenSet: !!cfg.novelaiToken, model: cfg.novelaiModel || DEFAULT_MODEL } };
+    return {
+      ...(await effectivePaths(configFile, pathOpts)),
+      novelai: { tokenSet: !!cfg.novelaiToken, model: cfg.novelaiModel || DEFAULT_MODEL },
+      claude: { keySet: !!cfg.anthropicApiKey, model: cfg.anthropicModel || DEFAULT_CLAUDE_MODEL },
+    };
   };
 
   async function game() {
@@ -90,6 +95,7 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
   }
 
   const buildDir = (id) => path.join(root, 'projects', id, 'build');
+  const claude = (cfg) => makeClaude({ apiKey: cfg.anthropicApiKey, baseURL: claudeBaseURL });
 
   async function requireModsDir() {
     const { modsDir } = await paths();
@@ -126,7 +132,7 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
       if (!a2 && m === 'PUT') {
         const body = await readJson(req);
         const cfg = loadConfig(configFile);
-        for (const k of ['pckPath', 'modsDir', 'logPath', 'novelaiToken', 'novelaiModel']) if (k in body) cfg[k] = body[k] ? String(body[k]).trim() : undefined;
+        for (const k of ['pckPath', 'modsDir', 'logPath', 'novelaiToken', 'novelaiModel', 'anthropicApiKey', 'anthropicModel']) if (k in body) cfg[k] = body[k] ? String(body[k]).trim() : undefined;
         saveConfig(configFile, cfg);
         gameState = null;
         return json(res, await paths());
@@ -137,6 +143,11 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
         fs.mkdirSync(p.modsDir, { recursive: true });
         return json(res, await paths());
       }
+    }
+    if (a1 === 'ai' && a2 === 'joints' && m === 'POST') {
+      const cfg = loadConfig(configFile);
+      const b = await readJson(req);
+      return json(res, await suggestJoints(claude(cfg), { imageB64: String(b.image), width: b.width, height: b.height, model: cfg.anthropicModel || undefined }));
     }
     if (a1 === 'ai' && a2 === 'generate' && m === 'POST') {
       const cfg = loadConfig(configFile);
@@ -193,6 +204,31 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
           return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), { basedOnOriginal: !!basedOnOriginal }));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'from-puppet' && m === 'PUT') {
+          const { image, joints, mask, facing } = await readJson(req);
+          return json(res, store.createFromPuppet(a2, a4, { name: String(image?.name || 'character.png'), data: Buffer.from(String(image?.b64 || ''), 'base64') }, joints, mask, await gameInfoOrNull(a4), facing));
+        }
+        if (a5 === 'ai-animate' && m === 'POST') {
+          const { animation, description, feedback } = await readJson(req);
+          const cfg = loadConfig(configFile);
+          const rep = store.getProject(a2).replacements[a4];
+          if (!rep) throw new HttpError(404, '교체본이 없습니다');
+          const info = store.boneInfo(a2, a4);
+          const game = await gameInfoOrNull(a4);
+          const g = game?.animations.find((x) => x.name === animation) ?? info.animations.find((x) => x.name === animation) ?? { name: animation, duration: 1.2, events: [] };
+          const previous = feedback ? rep.customAnimations?.[animation]?.keys ?? null : null;
+          const out = await writeAnimation(claude(cfg), {
+            bones: info.bones, animation: { name: animation, duration: g.duration, events: (g.events || []).map((e) => ({ name: e.name, time: e.time })) },
+            description: String(description || rep.customAnimations?.[animation]?.description || ''), previous, feedback: String(feedback || ''),
+            facing: rep.facing || 'right', model: cfg.anthropicModel || undefined,
+          });
+          store.setCustomAnimation(a2, a4, animation, { description: description || rep.customAnimations?.[animation]?.description, summary: out.summary, keys: out.keys });
+          return json(res, { summary: out.summary, keyCount: out.keys.length });
+        }
+        if (a5 === 'custom-animation' && m === 'PUT') {
+          const { animation, spec } = await readJson(req);
+          return json(res, { customAnimations: store.setCustomAnimation(a2, a4, String(animation), spec) });
+        }
         if (a5 === 'from-images' && m === 'PUT') {
           const { images, assign } = await readJson(req);
           if (!Array.isArray(images)) throw new HttpError(400, 'images 배열이 필요합니다');

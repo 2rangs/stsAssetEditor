@@ -71,6 +71,24 @@ export async function renderSettings(view) {
           } }, 'AI 설정 저장'),
           cfg.novelai?.tokenSet ? h('button', { onclick: async () => { await api('PUT', '/api/config', { novelaiToken: '' }); toast('토큰을 지웠습니다'); view.replaceChildren(); renderSettings(view); } }, '토큰 지우기') : null));
     })(),
+    h('h2', {}, 'AI 동작 만들기 (Claude)'),
+    h('p', { class: 'muted' }, 'Claude가 그림을 보고 관절을 찍고, 말로 설명한 동작을 Spine 키프레임으로 만들어요(그림을 그리지는 않아요). Anthropic API 키를 넣거나, 비워 두면 ANTHROPIC_API_KEY 환경변수나 `ant auth login` 로그인을 씁니다. 키는 이 컴퓨터의 config.json에만 저장되고, 요청마다 사용량만큼 과금돼요.'),
+    (() => {
+      const key = h('input', { type: 'password', autocomplete: 'off', placeholder: cfg.claude?.keySet ? '저장됨 — 바꾸려면 새 키 입력' : 'sk-ant-로 시작하는 키 (선택)', 'aria-label': 'Anthropic API 키' });
+      const model = h('input', { type: 'text', value: cfg.claude?.model || '', 'aria-label': 'Claude 모델' });
+      return h('div', {},
+        h('div', { class: 'paths' },
+          h('label', {}, 'API 키'), key, h('span', { class: `state ${cfg.claude?.keySet ? 'okc' : 'muted'}` }, cfg.claude?.keySet ? '✔ 저장됨' : '환경/로그인 사용'),
+          h('label', {}, '모델'), model, h('span')),
+        h('p', { class: 'controls' },
+          h('button', { onclick: async () => {
+            const body = { anthropicModel: model.value.trim() };
+            if (key.value.trim()) body.anthropicApiKey = key.value.trim();
+            await api('PUT', '/api/config', body);
+            toast('Claude 설정을 저장했습니다'); view.replaceChildren(); renderSettings(view);
+          } }, 'Claude 설정 저장'),
+          cfg.claude?.keySet ? h('button', { onclick: async () => { await api('PUT', '/api/config', { anthropicApiKey: '' }); toast('키를 지웠습니다'); view.replaceChildren(); renderSettings(view); } }, '키 지우기') : null));
+    })(),
     h('h2', {}, '게임이 모드를 읽었는지 확인'),
     h('p', { class: 'muted' }, '게임을 한 번 실행했다 끈 뒤 누르면, 마지막 실행 로그에서 모드 관련 줄만 보여줍니다.'),
     h('p', {}, h('button', { onclick: async () => {

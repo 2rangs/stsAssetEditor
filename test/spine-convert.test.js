@@ -176,12 +176,13 @@ test('game events are copied at the same relative time into mapped animations', 
   assert.ok(d.findAnimation('idle'));
 });
 
-test('unmatched game animations fall back to the idle mapping', { skip: !have }, () => {
-  const out = transformSkeleton(read('4.2', 'hero-pro.skel'), atlas('4.2'), { map: { idle_loop: 'idle' }, game: GAME });
-  const d = readSkeleton('4.2', out, atlas('4.2'));
-  assert.equal(d.findAnimation('hurt').duration, d.findAnimation('idle').duration);
-  assert.equal(d.findAnimation('attack').duration, d.findAnimation('idle').duration);
-  // attack fell back to idle but still gets the game's hit event
+test('unmatched game animations fall back to the idle mapping; ones the file has are kept', { skip: !have }, () => {
+  const src = read('4.2', 'hero-pro.skel');
+  const base = readSkeleton('4.2', src, atlas('4.2'));
+  const d = readSkeleton('4.2', transformSkeleton(src, atlas('4.2'), { map: { idle_loop: 'idle' }, game: GAME }), atlas('4.2'));
+  assert.equal(d.findAnimation('hurt').duration, d.findAnimation('idle').duration, 'hero has no hurt → idle');
+  assert.equal(d.findAnimation('attack').duration, base.findAnimation('attack').duration, 'hero has attack → kept');
+  // the kept attack still gets the game's hit event
   const S = loadRuntime('4.2');
   assert.ok(d.findAnimation('attack').timelines.some((t) => t instanceof S.EventTimeline));
 });

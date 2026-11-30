@@ -6,6 +6,8 @@ import { atlasPages } from './godot.js';
 import { convertTo42, detectSpineVersion, listAnimations, transformSkeleton } from './spine-convert.js';
 import { isPng, pngSize } from './png.js';
 import { buildSpriteSkeleton } from './sprite-rig.js';
+import { buildPuppetSkeleton } from './puppet-rig.js';
+import { readSkeleton, loadRuntime } from './spine-runtimes.js';
 
 const SAFE_NAME = /^[^/\\]+$/;
 const encodeAsset = (assetId) => encodeURIComponent(assetId);
@@ -115,8 +117,9 @@ export function createProjectStore(dir) {
     const scale = rep.scale ?? 1;
     const effects = rep.effects || null;
     const motions = rep.motions && Object.keys(rep.motions).length ? rep.motions : null;
-    return Object.keys(map).length || scale !== 1 || game || effects || motions
-      ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game, effects, motions, motionBone: rep.fromImages ? 'body' : 'root' }) : skel;
+    const customAnimations = rep.customAnimations && Object.keys(rep.customAnimations).length ? rep.customAnimations : null;
+    return Object.keys(map).length || scale !== 1 || game || effects || motions || customAnimations
+      ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game, effects, motions, customAnimations, motionBone: rep.fromImages ? 'body' : rep.fromPuppet ? 'hips' : 'root' }) : skel;
   }
 
   function readReplacementFile(id, assetId, name, game = null) {
@@ -215,6 +218,44 @@ export function createProjectStore(dir) {
     return rep.motions;
   }
 
+  // Keyframes for one game animation (written by Claude), or null to go back to the file's own animation.
+  function setCustomAnimation(id, assetId, animation, spec) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    rep.customAnimations = { ...(rep.customAnimations || {}) };
+    if (!spec) delete rep.customAnimations[animation];
+    else rep.customAnimations[animation] = { description: String(spec.description || ''), summary: String(spec.summary || ''), keys: spec.keys || [] };
+    save(p);
+    return rep.customAnimations;
+  }
+
+  // Setup-pose bones of the uploaded file in world space (unscaled), plus each animation's own duration.
+  function boneInfo(id, assetId) {
+    const rep = getProject(id).replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    const S = loadRuntime('4.2');
+    const data = readSkeleton('4.2', rawFile(id, assetId, rep.skel), atlasOf(id, assetId));
+    const sk = new S.Skeleton(data); sk.setToSetupPose(); sk.updateWorldTransform(S.Physics.update);
+    return {
+      bones: sk.bones.map((b) => ({ name: b.data.name, parent: b.parent?.data.name ?? null, x: b.worldX, y: b.worldY, rotation: b.getWorldRotationX(), length: b.data.length })),
+      animations: data.animations.map((a) => ({ name: a.name, duration: a.duration })),
+    };
+  }
+
+  // One picture + joints (+ coverage mask) → a puppet-warp replacement.
+  function createFromPuppet(id, assetId, image, joints, mask, game = null, facing = 'right') {
+    if (!isPng(image?.data)) return { ok: false, errors: ['그림은 PNG여야 합니다'] };
+    const name = (String(image.name).replace(/[^\w.\-가-힣]+/g, '_').replace(/^\.+/, '') || 'character').replace(/(\.png)?$/i, '.png');
+    const { skel, atlasText } = buildPuppetSkeleton({ image: { name, ...pngSize(image.data) }, joints, mask, game });
+    const r = setReplacement(id, assetId, [{ name: 'puppet.skel', data: skel }, { name: 'puppet.atlas', data: Buffer.from(atlasText) }, { name, data: image.data }]);
+    if (!r.ok) return r;
+    const p = getProject(id);
+    Object.assign(p.replacements[assetId], { fromPuppet: true, joints, facing });
+    save(p);
+    return { ...r, replacement: p.replacements[assetId] };
+  }
+
   const SCALE_MIN = 0.01, SCALE_MAX = 100;
   function setScale(id, assetId, scale) {
     const p = getProject(id);
@@ -238,5 +279,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages, setMotionPath };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages, setMotionPath, setCustomAnimation, boneInfo, createFromPuppet };
 }
