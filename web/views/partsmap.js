@@ -1,7 +1,7 @@
 // Parts map: atlas pages with every region outlined and named; the regions the selected animation
 // actually shows are highlighted. Hovering a region reports it so the editor can outline it on the character.
 import { h } from '../app.js';
-import { parseAtlasRegions, usedRegions } from './partsmap-core.js';
+import { parseAtlasRegions, usedRegions, fitRect } from './partsmap-core.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => {
@@ -14,8 +14,10 @@ const svg = (tag, attrs = {}) => {
  * sides: { orig: { label, atlasUrl, pageUrl(name), player() }, repl?: {...} }
  * onHover(side, regionName | null), onPickAnimation(name)
  */
-export function createPartsMap({ sides, animations, onHover, onPickAnimation }) {
+export function createPartsMap({ sides, animations, onHover, onPickAnimation, onApplyPage }) {
   const el = h('div', { class: 'partsmap' });
+  const editorBox = h('div', { class: 'part-editor', hidden: true });
+  let version = 0; // bumps after an edit so page images reload
   const cache = {}; // side -> parsed pages
   let side = 'orig';
   let anim = null;
@@ -50,6 +52,7 @@ export function createPartsMap({ sides, animations, onHover, onPickAnimation }) 
         g.append(title, svg('rect', { x: r.x, y: r.y, width: r.pageW, height: r.pageH }));
         g.addEventListener('mouseenter', () => { g.classList.add('hot'); label.textContent = r.name; onHover?.(side, r.name); });
         g.addEventListener('mouseleave', () => { g.classList.remove('hot'); label.textContent = ''; onHover?.(side, null); });
+        if (onApplyPage) g.addEventListener('click', () => openEditor(side, p, r));
         overlay.append(g);
       }
       const label = h('span', { class: 'hover-name', 'aria-live': 'polite' });
@@ -57,20 +60,95 @@ export function createPartsMap({ sides, animations, onHover, onPickAnimation }) 
       return h('figure', { class: 'page', style: `width:min(100%, ${Math.round((360 * p.width) / p.height)}px)` },
         h('figcaption', {}, h('strong', {}, p.name), h('span', { class: n ? 'okc' : 'muted' }, ` ${n}/${p.regions.length}개 사용`), label),
         h('div', { class: 'canvas', style: `aspect-ratio:${p.width}/${p.height}` },
-          h('img', { src: cfg.pageUrl(p.name), alt: `${p.name} 텍스처`, loading: 'lazy' }), overlay));
+          h('img', { src: `${cfg.pageUrl(p.name)}?v=${version}`, alt: `${p.name} 텍스처`, loading: 'lazy' }), overlay));
     });
 
     el.replaceChildren(
       h('div', { class: 'filters' }, tabs, h('span', { class: 'muted' }, `${anim ? `"${anim}"` : '기본 자세'}에서 조각 ${usedCount}/${total}개 사용`)),
       chips,
-      h('p', { class: 'muted' }, '금색은 이 동작에 나오는 조각, 회색은 다른 동작에서만 쓰는 조각이에요. 조각에 마우스를 올리면 위 캐릭터에서 그 부위가 표시돼요.'),
+      h('p', { class: 'muted' }, '금색은 이 동작에 나오는 조각, 회색은 다른 동작에서만 쓰는 조각이에요. 조각에 마우스를 올리면 위 캐릭터에서 그 부위가 표시되고, 클릭하면 그 조각을 내 그림으로 바꿀 수 있어요.'),
+      editorBox,
       h('div', { class: 'pages' }, pageEls));
   }
 
-  function setAnimation(name) { anim = name; render(); }
-  function setSides(next) { Object.assign(sides, next); for (const k of Object.keys(next)) delete cache[k]; render(); }
+  // ---- part editor
+  async function openEditor(s, page, region) {
+    // A replacement built from the original has the same pages: edit it, so earlier part edits are kept.
+    if (s === 'orig' && sides.repl?.basedOnOriginal) {
+      const rp = (await pagesOf('repl')).find((p) => p.name === page.name);
+      const rr = rp?.regions.find((r) => r.name === region.name);
+      if (rp && rr) { s = 'repl'; page = rp; region = rr; }
+    }
+    const cfg = sides[s];
+    const pageImg = await loadImage(`${cfg.pageUrl(page.name)}?v=${version}`);
+    const original = cropRegion(pageImg, region);
+    let newImg = null, mode = 'contain';
+    const preview = h('div', { class: 'part-preview' });
+    const showPreview = () => {
+      // A DOM node can live in one place only: the "before" canvas stays put, the preview gets a copy.
+      const c = newImg ? fittedPart(newImg, region, mode, fitRect) : copyCanvas(original);
+      c.className = 'part-canvas';
+      preview.replaceChildren(c);
+      applyBtn.disabled = !newImg;
+    };
+    const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => take(file.files[0]) });
+    async function take(f) {
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      try { newImg = await loadImage(url); } finally { URL.revokeObjectURL(url); }
+      showPreview();
+    }
+    const drop = h('div', { class: 'drop small' }, h('span', {}, '새 그림을 여기에 놓거나'), h('button', { onclick: () => file.click() }, '그림 고르기'), file);
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); });
+    const modes = h('div', { class: 'seg', role: 'group', 'aria-label': '맞춤 방식' },
+      [['contain', '비율 유지'], ['cover', '꽉 채우기(잘림)'], ['stretch', '늘이기']].map(([k, label]) =>
+        h('button', { 'aria-pressed': String(k === mode), onclick: (e) => { mode = k; for (const b of e.target.parentElement.children) b.setAttribute('aria-pressed', String(b === e.target)); showPreview(); } }, label)));
+    const busy = (on) => { applyBtn.disabled = on || !newImg; revertBtn && (revertBtn.disabled = on); };
+    const applyBtn = h('button', { class: 'primary', onclick: async () => {
+      busy(true);
+      try {
+        const composed = composePage(pageImg, region, fittedPart(newImg, region, mode, fitRect));
+        await onApplyPage(s, page.name, canvasToBase64Png(composed), { region: region.name });
+        version++; close();
+      } catch (e) { alert(e.message); busy(false); }
+    } }, '이 조각에 적용');
+    // Put the original part back (only on the replacement side, from the game's own texture).
+    const origRegion = s === 'repl' && sides.orig ? (await pagesOf('orig')).flatMap((p) => p.regions.map((r) => ({ p, r }))).find((x) => x.r.name === region.name) : null;
+    const revertBtn = origRegion ? h('button', { onclick: async () => {
+      busy(true);
+      try {
+        const origPage = await loadImage(sides.orig.pageUrl(origRegion.p.name));
+        const composed = composePage(pageImg, region, cropRegion(origPage, origRegion.r));
+        await onApplyPage(s, page.name, canvasToBase64Png(composed), { region: region.name, revert: true });
+        version++; close();
+      } catch (e) { alert(e.message); busy(false); }
+    } }, '원래 조각으로 되돌리기') : null;
+    const close = () => { editorBox.hidden = true; editorBox.replaceChildren(); render(); };
+    original.className = 'part-canvas';
+    editorBox.replaceChildren(
+      h('div', { class: 'part-head' }, h('strong', {}, `조각 바꾸기: ${region.name}`), h('span', { class: 'muted' }, ` ${page.name} · ${region.w}×${region.h}px${region.rotate ? ` · 텍스처에 ${region.rotate}° 돌아가 저장됨(자동 처리)` : ''}`),
+        h('button', { class: 'link', onclick: close, 'aria-label': '닫기' }, ' 닫기')),
+      h('div', { class: 'part-body' },
+        h('figure', {}, h('figcaption', {}, '지금 조각'), original),
+        h('figure', {}, h('figcaption', {}, '바뀔 모습'), preview),
+        h('div', { class: 'part-actions' }, drop, modes, h('p', {}, applyBtn, ' ', revertBtn))));
+    showPreview();
+    editorBox.hidden = false;
+    editorBox.scrollIntoView({ block: 'nearest' });
+  }
 
-  return { el, render, setAnimation, setSides };
+  function setAnimation(name) { anim = name; render(); }
+  function setSides(next) {
+    Object.assign(sides, next);
+    for (const k of Object.keys(next)) delete cache[k];
+    if (next.repl !== undefined) version++;
+    render();
+  }
+  function showSide(k) { side = k; render(); }
+
+  return { el, render, setAnimation, setSides, showSide };
 }
 
 // Screen-space outline of every attachment showing `regionName` on the player's current pose.
@@ -149,3 +227,10 @@ export function composePage(pageImg, r, part) {
 }
 
 export const canvasToBase64Png = (c) => c.toDataURL('image/png').split(',')[1];
+
+function copyCanvas(src) {
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  c.getContext('2d').drawImage(src, 0, 0);
+  return c;
+}

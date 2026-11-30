@@ -161,3 +161,15 @@ section.full { margin-top: 1rem; }
 
 /* Wide screens: the stage stays on screen while scrolling the matching table / parts map, so highlights stay visible. */
 @media (min-width: 801px) { .stage { position: sticky; top: 0; z-index: 5; } }
+
+/* Part editor */
+.partsmap .r { cursor: pointer; }
+.part-editor { border: 1px solid var(--gold); border-radius: 8px; padding: .8rem 1rem; margin: .6rem 0 1rem; background: var(--panel); }
+.part-head { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.part-head .link { margin-left: auto; }
+.part-body { display: flex; gap: 1.2rem; flex-wrap: wrap; align-items: flex-start; }
+.part-body figure { margin: 0; }
+.part-body figcaption { font-size: .85rem; color: var(--ink-dim); margin-bottom: .3rem; }
+.part-canvas { display: block; max-width: 220px; max-height: 220px; min-width: 60px; image-rendering: auto; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 12px 12px; border: 1px solid var(--line); }
+.part-actions { display: flex; flex-direction: column; gap: .6rem; min-width: 220px; }
+.drop.small { position: static; padding: .8rem; }

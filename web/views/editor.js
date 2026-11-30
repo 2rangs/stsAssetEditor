@@ -269,7 +269,44 @@ export async function renderEditor(view, assetId) {
     animations: () => summaries.orig?.animations || [],
     onHover: (side, name) => { hover = name ? { side, name } : null; },
     onPickAnimation: (n) => { animSel.value = n; setAnimation(n); },
+    onApplyPage: applyPartPage,
   });
+
+  // Copy the game's own skeleton, atlas and pages (as PNG) into a new replacement, so parts can be edited
+  // without Spine. Pages are decoded by the browser, which reads WebP on every OS.
+  async function createFromOriginal() {
+    const toB64 = (buf) => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+    const skelName = basename(asset.skelPath), atlasName = basename(asset.atlasPath);
+    const files = [
+      { name: skelName, b64: toB64(await (await fetch(base + skelName)).arrayBuffer()) },
+      { name: atlasName, b64: toB64(await (await fetch(base + atlasName)).arrayBuffer()) },
+    ];
+    for (const pg of asset.pages.map(basename)) {
+      const img = new Image(); img.src = base + encodeURIComponent(pg); await img.decode();
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      files.push({ name: pg, b64: c.toDataURL('image/png').split(',')[1] });
+    }
+    const r = await api('PUT', repUrl(), { files, basedOnOriginal: true });
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    await state.loadProject();
+  }
+
+  async function applyPartPage(side, pageName, b64) {
+    if (!state.project) { createProjectFlow(); throw new Error('먼저 모드 프로젝트를 만들거나 고르세요'); }
+    let rep = state.project.replacements[asset.id];
+    if (side === 'orig' && !rep?.basedOnOriginal) {
+      if (rep && !confirm('지금 교체본을 지우고, 원본을 바탕으로 새 교체본을 만들어 이 조각만 바꿀까요?')) throw new Error('취소했습니다');
+      toast('원본을 바탕으로 교체본을 만드는 중…');
+      await createFromOriginal();
+    }
+    await api('PUT', `${repUrl()}/page`, { name: pageName, b64 });
+    await state.loadProject();
+    renderProjectPicker();
+    await showReplacement();
+    partsMap.showSide('repl');
+    toast(`${pageName}의 조각을 바꿨어요`);
+  }
 
   function boneFor(player, e) {
     const sk = player?.skeleton;
@@ -421,7 +458,7 @@ export async function renderEditor(view, assetId) {
       setAnimation(current || firstAnimation(summaries.repl.animations));
       renderChecks();
       renderEffects();
-      partsMap.setSides({ repl: { label: '교체본', atlasUrl: rbase + encodeURIComponent(rep.atlas), pageUrl: (n) => rbase + encodeURIComponent(n), player: () => players.repl } });
+      partsMap.setSides({ repl: { label: '교체본', basedOnOriginal: !!rep.basedOnOriginal, atlasUrl: rbase + encodeURIComponent(rep.atlas), pageUrl: (n) => rbase + encodeURIComponent(n), player: () => players.repl } });
       await renderMatching(rep);
     } catch (e) {
       renderChecks([`교체본을 재생하지 못했습니다: ${e.message}`]);
