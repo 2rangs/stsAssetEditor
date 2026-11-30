@@ -185,3 +185,35 @@ test('unmatched game animations fall back to the idle mapping', { skip: !have },
   const S = loadRuntime('4.2');
   assert.ok(d.findAnimation('attack').timelines.some((t) => t instanceof S.EventTimeline));
 });
+
+test('effect points add game-named slots and bones on helper bones', { skip: !have }, () => {
+  const src = read('4.2', 'hero-pro.skel');
+  const base = readSkeleton('4.2', src, atlas('4.2'));
+  const parent = base.bones.find((b) => b.name !== 'root').name;
+  const effects = {
+    slots: { eye_attach_slot: { bone: parent, x: 10, y: 5 } },
+    bones: { spark_attach: { bone: parent, x: -4, y: 2 } },
+  };
+  const d = readSkeleton('4.2', transformSkeleton(src, atlas('4.2'), { effects, scale: 2 }), atlas('4.2'));
+  const slot = d.findSlot('eye_attach_slot');
+  assert.ok(slot, 'slot added');
+  assert.equal(slot.attachmentName, null);
+  assert.equal(slot.boneData.parent.name, parent);
+  assert.ok(Math.abs(slot.boneData.x - 20) < 1e-4 && Math.abs(slot.boneData.y - 10) < 1e-4, 'offset scaled with the skeleton');
+  const bone = d.findBone('spark_attach');
+  assert.equal(bone.parent.name, parent);
+  assert.ok(Math.abs(bone.x + 8) < 1e-4);
+  assert.equal(d.slots.length, base.slots.length + 1);
+});
+
+test('effect points never duplicate names the file already has', { skip: !have }, () => {
+  const src = read('4.2', 'hero-pro.skel');
+  const base = readSkeleton('4.2', src, atlas('4.2'));
+  const existing = base.slots[0].name;
+  const d = readSkeleton('4.2', transformSkeleton(src, atlas('4.2'), { effects: { slots: { [existing]: { bone: 'root', x: 0, y: 0 } } } }), atlas('4.2'));
+  assert.equal(d.slots.filter((s) => s.name === existing).length, 1);
+});
+
+test('effect point with unknown parent bone is rejected', { skip: !have }, () => {
+  assert.throws(() => transformSkeleton(read('4.2', 'hero-pro.skel'), atlas('4.2'), { effects: { slots: { x: { bone: 'nope', x: 0, y: 0 } } } }), /nope/);
+});

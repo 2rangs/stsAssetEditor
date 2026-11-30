@@ -133,3 +133,15 @@ test('scale is stored per replacement and applied to served and built skeletons'
   assert.throws(() => s.setScale('my_mod', ASSET, 0), /배율/);
   assert.throws(() => s.setScale('my_mod', ASSET, 500), /배율/);
 });
+
+test('effect points are stored and applied to the served skeleton', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  const atlasText = fs.readFileSync(new URL('hero.atlas', heroDir), 'utf8');
+  const parent = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel'), atlasText).bones[1].name;
+  s.setEffectPoints('my_mod', ASSET, { slots: { eye_attach_slot: { bone: parent, x: 1, y: 2 } } });
+  const d = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel'), atlasText);
+  assert.ok(d.findSlot('eye_attach_slot'));
+  assert.throws(() => s.setEffectPoints('my_mod', ASSET, { slots: { a: { bone: 'nope', x: 0, y: 0 } } }), /nope/);
+  assert.throws(() => s.setEffectPoints('my_mod', ASSET, { slots: { a: { bone: parent, x: 'x', y: 0 } } }), /숫자/);
+});

@@ -112,7 +112,9 @@ export function createProjectStore(dir) {
     const skel = rawFile(id, assetId, rep.skel);
     const map = rep.animationMap || {};
     const scale = rep.scale ?? 1;
-    return Object.keys(map).length || scale !== 1 || game ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game }) : skel;
+    const effects = rep.effects || null;
+    return Object.keys(map).length || scale !== 1 || game || effects
+      ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game, effects }) : skel;
   }
 
   function readReplacementFile(id, assetId, name, game = null) {
@@ -143,6 +145,27 @@ export function createProjectStore(dir) {
     return clean;
   }
 
+  // effects: { slots: { name: { bone, x, y } }, bones: { ... } } with x, y in the file's own (unscaled) units.
+  function setEffectPoints(id, assetId, effects) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    const clean = { slots: {}, bones: {} };
+    for (const kind of ['slots', 'bones']) {
+      for (const [name, pt] of Object.entries(effects?.[kind] || {})) {
+        if (!pt) continue;
+        const x = Number(pt.x), y = Number(pt.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`이펙트 위치 ${name}의 좌표가 숫자가 아닙니다`);
+        clean[kind][name] = { bone: String(pt.bone), x, y };
+      }
+    }
+    // Validates bone names against the file (throws with the missing name).
+    transformSkeleton(rawFile(id, assetId, rep.skel), atlasOf(id, assetId), { effects: clean });
+    rep.effects = clean;
+    save(p);
+    return clean;
+  }
+
   const SCALE_MIN = 0.01, SCALE_MAX = 100;
   function setScale(id, assetId, scale) {
     const p = getProject(id);
@@ -166,5 +189,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints };
 }

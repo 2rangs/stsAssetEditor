@@ -111,7 +111,6 @@ export async function renderEditor(view, assetId) {
   const matchBox = h('div', { class: 'matching' });
   const repUrl = () => `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`;
 
-  onLeave(() => { for (const p of Object.values(players)) p?.dispose?.(); });
 
   function setAnimation(name) {
     current = name;
@@ -254,6 +253,118 @@ export async function renderEditor(view, assetId) {
       h('p', {}, h('button', { onclick: () => saveMap(suggestMapping(summaries.orig.animations, myNames)) }, '자동 추천으로 다시 맞추기')));
   }
 
+  // ---- Effect attach points (bones/slots the game's scenes look up by name)
+  const effectList = [...refs.slots.map((name) => ({ kind: 'slots', name })), ...refs.bones.map((name) => ({ kind: 'bones', name }))];
+  const COLORS = ['#ff5a5f', '#4cc9f0', '#f7b801', '#90be6d', '#c77dff', '#f9844a'];
+  const colorOf = (i) => COLORS[i % COLORS.length];
+  const effectBox = h('div', { class: 'effects' });
+  const markerLayers = { orig: h('div', { class: 'markers' }), repl: h('div', { class: 'markers' }) };
+  let picking = null; // effect being placed
+
+  function boneFor(player, e) {
+    const sk = player?.skeleton;
+    if (!sk) return null;
+    return e.kind === 'slots' ? sk.findSlot(e.name)?.bone : sk.findBone(e.name);
+  }
+
+  function screenOf(player, x, y) {
+    const c = player.canvas, v = new spine.Vector3(x, y, 0);
+    player.sceneRenderer.camera.worldToScreen(v, c.clientWidth, c.clientHeight);
+    return { left: v.x, top: c.clientHeight - v.y };
+  }
+
+  // Dots follow the bones every frame, so the user sees where effects will appear during each animation.
+  let rafId = 0;
+  function drawMarkers() {
+    for (const k of ['orig', 'repl']) {
+      const layer = markerLayers[k], p = players[k];
+      const dots = [];
+      if (p) effectList.forEach((e, i) => {
+        const b = boneFor(p, e);
+        if (!b) return;
+        const { left, top } = screenOf(p, b.worldX, b.worldY);
+        dots.push(h('span', { class: 'dot', style: `left:${left}px;top:${top}px;--c:${colorOf(i)}`, title: e.name }, h('em', {}, e.name)));
+      });
+      layer.replaceChildren(...dots);
+    }
+    rafId = requestAnimationFrame(drawMarkers);
+  }
+  rafId = requestAnimationFrame(drawMarkers);
+  onLeave(() => { cancelAnimationFrame(rafId); for (const p of Object.values(players)) p?.dispose?.(); });
+
+  async function saveEffects(effects) {
+    try { await api('PUT', `${repUrl()}/effects`, { effects }); toast('이펙트 위치를 저장했습니다'); }
+    catch (e) { toast(e.message, 'error'); }
+    await state.loadProject();
+    await showReplacement();
+  }
+
+  // Click on the replacement: attach to the nearest bone (by distance to the bone segment), keep the local offset.
+  function pickAt(ev) {
+    if (!picking || !players.repl) return;
+    const p = players.repl, c = p.canvas, r = c.getBoundingClientRect();
+    const w = p.sceneRenderer.camera.screenToWorld(new spine.Vector3(ev.clientX - r.left, ev.clientY - r.top, 0), c.clientWidth, c.clientHeight);
+    const effectNames = new Set(effectList.map((e) => e.name));
+    let best = null, bestD = Infinity;
+    for (const b of p.skeleton.bones) {
+      if (b.data.name.startsWith('fx_') || effectNames.has(b.data.name)) continue;
+      const ex = b.worldX + b.a * b.data.length, ey = b.worldY + b.c * b.data.length;
+      const dx = ex - b.worldX, dy = ey - b.worldY, len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((w.x - b.worldX) * dx + (w.y - b.worldY) * dy) / len2)) : 0;
+      const d = Math.hypot(w.x - (b.worldX + t * dx), w.y - (b.worldY + t * dy));
+      if (d < bestD) { bestD = d; best = b; }
+    }
+    if (!best) return;
+    const local = best.worldToLocal(new spine.Vector2(w.x, w.y));
+    const rep = state.project.replacements[asset.id];
+    const scale = rep.scale ?? 1;
+    const effects = { slots: { ...(rep.effects?.slots || {}) }, bones: { ...(rep.effects?.bones || {}) } };
+    effects[picking.kind][picking.name] = { bone: best.data.name, x: local.x / scale, y: local.y / scale };
+    stopPicking();
+    saveEffects(effects);
+  }
+
+  function startPicking(e) {
+    picking = e;
+    replSide.classList.add('picking');
+    for (const p of Object.values(players)) p?.pause();
+    renderEffects();
+  }
+  function stopPicking() {
+    picking = null;
+    replSide.classList.remove('picking');
+    for (const p of Object.values(players)) if (p && playing) p.play();
+    renderEffects();
+  }
+  replSide.addEventListener('click', (ev) => { if (picking && ev.target.tagName === 'CANVAS') pickAt(ev); });
+  window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && picking) stopPicking(); });
+
+  function renderEffects() {
+    const rep = state.project?.replacements?.[asset.id];
+    if (!effectList.length) { effectBox.replaceChildren(h('p', { class: 'muted' }, '이 에셋에는 게임이 이펙트를 붙이는 지점이 없어요.')); return; }
+    const rows = effectList.map((e, i) => {
+      const placed = rep?.effects?.[e.kind]?.[e.name];
+      const inFile = !placed && players.repl && boneFor(players.repl, e);
+      return h('tr', {},
+        h('th', { scope: 'row' }, h('span', { class: 'swatch', style: `--c:${colorOf(i)}` }), ` ${e.name}`, h('span', { class: 'muted' }, e.kind === 'slots' ? ' 슬롯' : ' 뼈')),
+        h('td', { class: placed || inFile ? 'okc' : 'warn' }, placed ? `✔ ${placed.bone} 뼈에 붙음` : inFile ? '✔ 파일에 이미 있음' : '아직 안 정함'),
+        h('td', {}, rep ? [
+          h('button', { class: picking?.name === e.name ? 'primary' : '', onclick: () => (picking?.name === e.name ? stopPicking() : startPicking(e)) },
+            picking?.name === e.name ? '찍는 중… (취소)' : '교체본에서 찍기'),
+          placed ? h('button', { class: 'link', onclick: () => {
+            const effects = { slots: { ...(rep.effects?.slots || {}) }, bones: { ...(rep.effects?.bones || {}) } };
+            delete effects[e.kind][e.name];
+            saveEffects(effects);
+          } }, ' 지우기') : null,
+        ] : null));
+    });
+    effectBox.replaceChildren(...[
+      h('p', { class: 'muted' }, '원본 위의 색 점이 게임에서 이펙트가 붙는 자리예요. 동작에 따라 나타나는 점도 있어요(예: 베기 궤적은 공격 중에만). "교체본에서 찍기"를 누르고 교체본에서 같은 자리를 클릭하세요.'),
+      picking ? h('p', { class: 'warn' }, `교체본에서 "${picking.name}"를 붙일 곳을 클릭하세요. (Esc로 취소)`) : null,
+      h('table', { class: 'match' }, h('tbody', {}, rows)),
+    ].filter(Boolean));
+  }
+
   async function showReplacement() {
     players.repl?.dispose?.(); players.repl = null; summaries.repl = null;
     const rep = state.project?.replacements?.[asset.id];
@@ -261,7 +372,7 @@ export async function renderEditor(view, assetId) {
     replEl.replaceChildren();
     if (!rep) {
       replSide.replaceChildren(head, dropZone());
-      refreshAnimations(); renderChecks(); renderMatching(null);
+      refreshAnimations(); renderChecks(); renderMatching(null); renderEffects();
       return;
     }
     const tools = h('div', { class: 'tools' },
@@ -271,7 +382,7 @@ export async function renderEditor(view, assetId) {
         await api('DELETE', `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`);
         await state.loadProject(); renderProjectPicker(); showReplacement();
       } }, '교체 해제'));
-    replSide.replaceChildren(head, tools, scaleControls(rep), replEl, replMissing);
+    replSide.replaceChildren(head, tools, scaleControls(rep), replEl, markerLayers.repl, replMissing);
     const rbase = `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}/`;
     try {
       const p = await mountPlayer(replEl, { skel: rbase + encodeURIComponent(rep.skel), atlas: rbase + encodeURIComponent(rep.atlas) });
@@ -284,6 +395,7 @@ export async function renderEditor(view, assetId) {
       refreshAnimations();
       setAnimation(current || firstAnimation(summaries.repl.animations));
       renderChecks();
+      renderEffects();
       await renderMatching(rep);
     } catch (e) {
       renderChecks([`교체본을 재생하지 못했습니다: ${e.message}`]);
@@ -295,12 +407,12 @@ export async function renderEditor(view, assetId) {
       h('h1', {}, displayName(asset)),
       h('span', { class: 'crumbs' }, h('a', { href: '#/assets' }, '에셋'), ` / ${CATEGORY_LABEL[asset.category]}`)),
     h('div', { class: 'stage' },
-      h('div', { class: 'side' }, h('div', { class: 'who' }, '원본', h('small', {}, `페이지 ${asset.pages.length}장`)), origEl, origMissing),
+      h('div', { class: 'side' }, h('div', { class: 'who' }, '원본', h('small', {}, `페이지 ${asset.pages.length}장`)), origEl, markerLayers.orig, origMissing),
       replSide),
     h('div', { class: 'controls' }, h('label', {}, '애니메이션', animSel), playBtn,
       state.project ? h('span', { class: 'muted' }, `모드 프로젝트: ${state.project.name}`) : h('button', { onclick: createProjectFlow }, '모드 프로젝트 만들기')),
     h('div', { class: 'panels' },
-      h('section', {}, h('h2', {}, '동작 매칭'), matchBox, h('h2', {}, '검사 결과'), checks),
+      h('section', {}, h('h2', {}, '동작 매칭'), matchBox, h('h2', {}, '이펙트 위치'), effectBox, h('h2', {}, '검사 결과'), checks),
       h('section', {}, h('h2', {}, '원본 정보'),
         h('dl', { class: 'facts' },
           h('dt', {}, '경로'), h('dd', {}, asset.folder),

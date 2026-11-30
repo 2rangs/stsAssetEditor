@@ -175,6 +175,10 @@ export function createApp({ root, webDir, pathOpts } = {}) {
           return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') }))));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'effects' && m === 'PUT') {
+          const { effects } = await readJson(req);
+          try { return json(res, { effects: store.setEffectPoints(a2, a4, effects) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
+        }
         if (a5 === 'scale' && m === 'PUT') {
           const { scale } = await readJson(req);
           try { return json(res, { scale: store.setScale(a2, a4, scale) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }

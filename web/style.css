@@ -132,3 +132,11 @@ button.link:hover { text-decoration: underline; }
 .side .scale input[type=range] { width: 140px; vertical-align: middle; }
 .side .scale button { padding: .2rem .5rem; font-size: .8rem; }
 table.match .ev { color: var(--gold); font-size: .8rem; }
+
+/* Effect attach points */
+.markers { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.markers .dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px #0008, 0 0 10px var(--c); }
+.markers .dot em { position: absolute; left: 14px; top: -4px; font-style: normal; font-size: .72rem; white-space: nowrap; color: #fff; text-shadow: 0 1px 2px #000; }
+.side.picking canvas { cursor: crosshair; }
+.side.picking { outline: 2px solid var(--gold); outline-offset: -2px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); vertical-align: middle; }

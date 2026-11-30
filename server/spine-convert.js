@@ -41,9 +41,13 @@ export function listAnimations(skel42, atlasText) {
 //           eventDefs: [{ name, int, float, string, audioPath, volume, balance }] } from the original asset.
 //         With it, unmatched game animations fall back to the idle mapping, and the original's events
 //         (hit timing, sounds) are copied into each copy at the same relative time.
-export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null } = {}) {
+//  effects: { slots: { name: { bone, x, y } }, bones: { name: { bone, x, y } } } — attach points the game's
+//         scenes look up by name (SpineSlotNode / SpineBoneNode). Each becomes a bone under `bone` at the local
+//         offset (x, y in unscaled units); slots get an empty slot on such a helper bone.
+export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null, effects = null } = {}) {
   const S = loadRuntime('4.2');
   const data = readSkeleton('4.2', skel42, atlasText, scale);
+  if (effects) addEffectPoints(S, data, effects, scale);
   const effective = effectiveMap(map, game, data.animations.map((a) => a.name));
   const targets = Object.keys(effective);
 
@@ -78,6 +82,28 @@ export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game
   });
   data.animations = [...data.animations.filter((a) => !targets.includes(a.name)), ...copies];
   return new Writer42(S, data).write();
+}
+
+export const EFFECT_BONE_PREFIX = 'fx_';
+
+function addEffectPoints(S, data, effects, scale) {
+  const addBone = (name, p) => {
+    const parent = data.findBone(p.bone);
+    if (!parent) throw new Error(`이펙트 위치의 기준 뼈 "${p.bone}"가 교체본에 없습니다`);
+    const bone = new S.BoneData(data.bones.length, name, parent);
+    bone.x = (p.x || 0) * scale;
+    bone.y = (p.y || 0) * scale;
+    data.bones.push(bone);
+    return bone;
+  };
+  for (const [name, p] of Object.entries(effects.bones || {})) {
+    if (!data.findBone(name)) addBone(name, p);
+  }
+  for (const [name, p] of Object.entries(effects.slots || {})) {
+    if (data.findSlot(name)) continue;
+    const bone = data.findBone(EFFECT_BONE_PREFIX + name) || addBone(EFFECT_BONE_PREFIX + name, p);
+    data.slots.push(new S.SlotData(data.slots.length, name, bone));
+  }
 }
 
 // Map with fallbacks: every game animation without a choice plays the idle choice (or the file's first animation).
