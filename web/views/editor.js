@@ -1,6 +1,7 @@
 import { api, h, toast, state, onLeave, createProjectFlow, renderProjectPicker } from '../app.js';
 import { assetUrl, displayName, CATEGORY_LABEL } from './browser.js';
 import { compare, summarize, suggestMapping } from './validate.js';
+import { createPartsMap, regionOutlines } from './partsmap.js';
 
 const IDLE_CANDIDATES = ['idle_loop', 'idle', 'Idle'];
 const basename = (p) => p.split('/').pop();
@@ -114,6 +115,7 @@ export async function renderEditor(view, assetId) {
 
   function setAnimation(name) {
     current = name;
+    partsMap.setAnimation(name);
     let box = null;
     for (const [k, p] of Object.entries(players)) if (p) box = unionBounds(box, animationBounds(p, summaries[k].animations.includes(name) ? name : null));
     if (box) for (const p of Object.values(players)) if (p) applyViewport(p, box);
@@ -260,6 +262,14 @@ export async function renderEditor(view, assetId) {
   const effectBox = h('div', { class: 'effects' });
   const markerLayers = { orig: h('div', { class: 'markers' }), repl: h('div', { class: 'markers' }) };
   let picking = null; // effect being placed
+  let hover = null; // { side, name } region hovered in the parts map
+
+  const partsMap = createPartsMap({
+    sides: { orig: { label: '원본', atlasUrl: base + basename(asset.atlasPath), pageUrl: (n) => base + encodeURIComponent(n), player: () => players.orig } },
+    animations: () => summaries.orig?.animations || [],
+    onHover: (side, name) => { hover = name ? { side, name } : null; },
+    onPickAnimation: (n) => { animSel.value = n; setAnimation(n); },
+  });
 
   function boneFor(player, e) {
     const sk = player?.skeleton;
@@ -285,6 +295,20 @@ export async function renderEditor(view, assetId) {
         const { left, top } = screenOf(p, b.worldX, b.worldY);
         dots.push(h('span', { class: 'dot', style: `left:${left}px;top:${top}px;--c:${colorOf(i)}`, title: e.name }, h('em', {}, e.name)));
       });
+      if (p && hover?.side === k) {
+        const shapes = regionOutlines(p, hover.name, (x, y) => screenOf(p, x, y));
+        if (shapes.length) {
+          const NS = 'http://www.w3.org/2000/svg';
+          const svgEl = document.createElementNS(NS, 'svg');
+          svgEl.setAttribute('class', 'outline');
+          for (const pts of shapes) {
+            const poly = document.createElementNS(NS, 'polygon');
+            poly.setAttribute('points', pts.map((q) => `${q.left},${q.top}`).join(' '));
+            svgEl.append(poly);
+          }
+          dots.push(svgEl);
+        }
+      }
       layer.replaceChildren(...dots);
     }
     rafId = requestAnimationFrame(drawMarkers);
@@ -372,6 +396,7 @@ export async function renderEditor(view, assetId) {
     replEl.replaceChildren();
     if (!rep) {
       replSide.replaceChildren(head, dropZone());
+      partsMap.setSides({ repl: null });
       refreshAnimations(); renderChecks(); renderMatching(null); renderEffects();
       return;
     }
@@ -396,6 +421,7 @@ export async function renderEditor(view, assetId) {
       setAnimation(current || firstAnimation(summaries.repl.animations));
       renderChecks();
       renderEffects();
+      partsMap.setSides({ repl: { label: '교체본', atlasUrl: rbase + encodeURIComponent(rep.atlas), pageUrl: (n) => rbase + encodeURIComponent(n), player: () => players.repl } });
       await renderMatching(rep);
     } catch (e) {
       renderChecks([`교체본을 재생하지 못했습니다: ${e.message}`]);
@@ -421,6 +447,7 @@ export async function renderEditor(view, assetId) {
           h('dt', {}, '페이지'), h('dd', {}, asset.pages.map((p, i) => [i ? ', ' : '', h('a', { href: base + basename(p), target: '_blank' }, basename(p))])),
           h('dt', {}, '씬'), h('dd', {}, asset.scenes.join(', ') || '없음'),
           h('dt', {}, '이펙트 본/슬롯'), h('dd', {}, [...refs.bones, ...refs.slots].join(', ') || '없음')))),
+    h('section', { class: 'full' }, h('h2', {}, '부위 지도'), partsMap.el),
   );
   renderChecks();
   await loadOriginal().catch((e) => { origMissing.hidden = false; origMissing.textContent = `원본을 재생하지 못했습니다: ${e.message}`; });
