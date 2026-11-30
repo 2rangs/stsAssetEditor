@@ -42,7 +42,7 @@ export function createProjectStore(dir) {
   }
 
   // files: Array<{name, data: Buffer}>. Validates before writing anything.
-  function setReplacement(id, assetId, files) {
+  function setReplacement(id, assetId, files, { basedOnOriginal = false } = {}) {
     const p = getProject(id);
     const errors = [];
     if (files.some((f) => !SAFE_NAME.test(f.name) || f.name.startsWith('.'))) errors.push('파일 이름에 경로 문자를 쓸 수 없습니다');
@@ -84,7 +84,7 @@ export function createProjectStore(dir) {
     fs.writeFileSync(path.join(d, skelOut.name), skelOut.data);
     fs.writeFileSync(path.join(d, atlases[0].name), atlases[0].data);
     for (const pg of pages) fs.writeFileSync(path.join(d, pg), pngs.get(pg));
-    p.replacements[assetId] = { skel: skelOut.name, atlas: atlases[0].name, pages, convertedFrom, updatedAt: new Date().toISOString() };
+    p.replacements[assetId] = { skel: skelOut.name, atlas: atlases[0].name, pages, convertedFrom, basedOnOriginal: !!basedOnOriginal, updatedAt: new Date().toISOString() };
     save(p);
     return { ok: true, errors: [], convertedFrom, replacement: p.replacements[assetId] };
   }
@@ -166,6 +166,19 @@ export function createProjectStore(dir) {
     return clean;
   }
 
+  // Swap one atlas page image (e.g. after editing a part in the parts map); every other setting stays.
+  function replacePage(id, assetId, name, png) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    if (!rep.pages.includes(name)) throw new Error(`교체본에 "${name}" 페이지가 없습니다`);
+    if (!isPng(png)) throw new Error(`${name} 은 PNG 이미지여야 합니다`);
+    fs.writeFileSync(path.join(projDir(id), encodeAsset(assetId), name), png);
+    rep.updatedAt = new Date().toISOString();
+    save(p);
+    return rep;
+  }
+
   const SCALE_MIN = 0.01, SCALE_MAX = 100;
   function setScale(id, assetId, scale) {
     const p = getProject(id);
@@ -189,5 +202,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage };
 }

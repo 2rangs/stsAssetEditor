@@ -58,3 +58,11 @@ export function usedRegions(S, data, animName, steps = 30) {
   }
   return used;
 }
+
+// Size to draw an image of imgW × imgH inside a part box of boxW × boxH.
+// contain: whole image visible, aspect kept · cover: box filled, aspect kept (overflow clipped) · stretch: box filled exactly.
+export function fitRect(boxW, boxH, imgW, imgH, mode = 'contain') {
+  if (mode === 'stretch') return { dw: boxW, dh: boxH };
+  const s = mode === 'cover' ? Math.max(boxW / imgW, boxH / imgH) : Math.min(boxW / imgW, boxH / imgH);
+  return { dw: imgW * s, dh: imgH * s };
+}

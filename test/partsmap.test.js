@@ -42,3 +42,12 @@ test('usedRegions lists the atlas regions an animation shows', { skip: !haveHero
   const setup = usedRegions(S, data, null);
   assert.ok(setup.size > 0);
 });
+
+import { fitRect } from '../web/views/partsmap-core.js';
+
+test('fitRect keeps aspect (contain) or fills the part box (stretch)', () => {
+  assert.deepEqual(fitRect(100, 50, 200, 200, 'contain'), { dw: 50, dh: 50 });
+  assert.deepEqual(fitRect(100, 50, 400, 100, 'contain'), { dw: 100, dh: 25 });
+  assert.deepEqual(fitRect(100, 50, 400, 100, 'stretch'), { dw: 100, dh: 50 });
+  assert.deepEqual(fitRect(100, 50, 10, 10, 'cover'), { dw: 100, dh: 100 });
+});

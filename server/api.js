@@ -170,11 +170,15 @@ export function createApp({ root, webDir, pathOpts } = {}) {
       }
       if (a2 && a3 === 'replacements' && a4) {
         if (!a5 && m === 'PUT') {
-          const { files } = await readJson(req);
+          const { files, basedOnOriginal } = await readJson(req);
           if (!Array.isArray(files)) throw new HttpError(400, 'files 배열이 필요합니다');
-          return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') }))));
+          return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), { basedOnOriginal: !!basedOnOriginal }));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'page' && m === 'PUT') {
+          const { name, b64 } = await readJson(req);
+          try { return json(res, store.replacePage(a2, a4, String(name), Buffer.from(String(b64), 'base64'))); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
+        }
         if (a5 === 'effects' && m === 'PUT') {
           const { effects } = await readJson(req);
           try { return json(res, { effects: store.setEffectPoints(a2, a4, effects) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
@@ -191,7 +195,8 @@ export function createApp({ root, webDir, pathOpts } = {}) {
         if (a5 && m === 'GET') {
           const data = store.readReplacementFile(a2, a4, a5, a5.endsWith('.skel') ? await gameInfoOrNull(a4) : null);
           const ext = path.extname(a5).toLowerCase();
-          return send(res, 200, data, ext === '.png' ? 'image/png' : ext === '.atlas' ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+          // no-store: pages change in place when a part is edited.
+          return send(res, 200, data, ext === '.png' ? 'image/png' : ext === '.atlas' ? 'text/plain; charset=utf-8' : 'application/octet-stream', { 'cache-control': 'no-store' });
         }
       }
     }

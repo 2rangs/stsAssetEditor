@@ -145,3 +145,28 @@ test('effect points are stored and applied to the served skeleton', { skip: !hav
   assert.throws(() => s.setEffectPoints('my_mod', ASSET, { slots: { a: { bone: 'nope', x: 0, y: 0 } } }), /nope/);
   assert.throws(() => s.setEffectPoints('my_mod', ASSET, { slots: { a: { bone: parent, x: 'x', y: 0 } } }), /숫자/);
 });
+
+test('replacePage swaps one page and keeps the replacement settings', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  s.setAnimationMap('my_mod', ASSET, { idle_loop: 'idle' });
+  s.setScale('my_mod', ASSET, 2);
+  const png = solidPng(8, 8, [255, 0, 0, 255]);
+  s.replacePage('my_mod', ASSET, 'hero.png', png);
+  assert.deepEqual(s.readReplacementFile('my_mod', ASSET, 'hero.png'), png);
+  const rep = s.getProject('my_mod').replacements[ASSET];
+  assert.deepEqual(rep.animationMap, { idle_loop: 'idle' });
+  assert.equal(rep.scale, 2);
+  assert.throws(() => s.replacePage('my_mod', ASSET, 'nope.png', png), /페이지/);
+  assert.throws(() => s.replacePage('my_mod', ASSET, 'hero.png', Buffer.from('not png')), /PNG/);
+});
+
+test('replacement remembers it was built from the original', () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const files = [{ name: 'a.skel', data: skel('4.2.43') }, { name: 'a.atlas', data: Buffer.from(atlas('a.png')) }, { name: 'a.png', data: solidPng(4, 4, [0, 0, 0, 255]) }];
+  // fake skeleton bytes are fine here: no conversion for a 4.2 binary
+  assert.equal(s.setReplacement('my_mod', ASSET, files, { basedOnOriginal: true }).ok, true);
+  assert.equal(s.getProject('my_mod').replacements[ASSET].basedOnOriginal, true);
+  s.setReplacement('my_mod', ASSET, files);
+  assert.equal(s.getProject('my_mod').replacements[ASSET].basedOnOriginal, false);
+});

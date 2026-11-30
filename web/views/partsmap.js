@@ -96,3 +96,56 @@ export function regionOutlines(player, regionName, toScreen) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- part editing (canvas)
+// A region packed with rotate:90 holds the upright image turned 90° counter-clockwise (Spine
+// RegionAttachment.updateRegion maps the image's top edge to the footprint's left edge), so
+// cropping turns it clockwise by `rotate` degrees and composing turns the new image back.
+
+const rad = (deg) => (deg * Math.PI) / 180;
+
+export async function loadImage(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  return img;
+}
+
+// Upright copy of one region from its page image.
+export function cropRegion(pageImg, r) {
+  const c = document.createElement('canvas');
+  c.width = r.w; c.height = r.h;
+  const g = c.getContext('2d');
+  g.translate(r.w / 2, r.h / 2);
+  g.rotate(rad(r.rotate));
+  g.drawImage(pageImg, -(r.x + r.pageW / 2), -(r.y + r.pageH / 2));
+  return c;
+}
+
+// Upright preview of `img` fitted into the part box.
+export function fittedPart(img, r, mode, fitRect) {
+  const c = document.createElement('canvas');
+  c.width = r.w; c.height = r.h;
+  const g = c.getContext('2d');
+  const { dw, dh } = fitRect(r.w, r.h, img.naturalWidth || img.width, img.naturalHeight || img.height, mode);
+  g.drawImage(img, (r.w - dw) / 2, (r.h - dh) / 2, dw, dh);
+  return c;
+}
+
+// Page image with region `r` replaced by the upright canvas `part` (same size as the part box).
+export function composePage(pageImg, r, part) {
+  const c = document.createElement('canvas');
+  c.width = pageImg.naturalWidth || pageImg.width; c.height = pageImg.naturalHeight || pageImg.height;
+  const g = c.getContext('2d');
+  g.drawImage(pageImg, 0, 0);
+  g.save();
+  g.beginPath(); g.rect(r.x, r.y, r.pageW, r.pageH); g.clip();
+  g.clearRect(r.x, r.y, r.pageW, r.pageH);
+  g.translate(r.x + r.pageW / 2, r.y + r.pageH / 2);
+  g.rotate(-rad(r.rotate));
+  g.drawImage(part, -r.w / 2, -r.h / 2, r.w, r.h);
+  g.restore();
+  return c;
+}
+
+export const canvasToBase64Png = (c) => c.toDataURL('image/png').split(',')[1];
