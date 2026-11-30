@@ -8,6 +8,7 @@ import { buildCatalog, resolveImported, readAtlasText } from './catalog.js';
 import { ctexToBrowserImage } from './ctex.js';
 import { sceneRefs } from './godot.js';
 import { createProjectStore } from './projects.js';
+import { buildModPck, installMod, uninstallMod, MARKER } from './modbuild.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
 const MAX_BODY = 200 * 1024 * 1024;
@@ -63,6 +64,30 @@ export function createApp({ root, webDir, pathOpts } = {}) {
     return { scenes: a.scenes, bones: [...bones], slots: [...slots] };
   }
 
+  const buildDir = (id) => path.join(root, 'projects', id, 'build');
+
+  async function requireModsDir() {
+    const { modsDir } = await paths();
+    if (!modsDir) throw new HttpError(409, '모드 폴더 경로가 없습니다. 설정 화면에서 지정하세요.');
+    return modsDir;
+  }
+
+  async function build(id) {
+    const project = store.getProject(id);
+    const ids = Object.keys(project.replacements);
+    if (!ids.length) throw new HttpError(400, '교체본이 하나도 없습니다. 에셋 화면에서 교체본을 먼저 올리세요.');
+    const g = await game();
+    const items = ids.map((aid) => {
+      const asset = g.catalog.find((a) => a.id === aid);
+      if (!asset) throw new HttpError(409, `현재 게임 버전에 없는 에셋입니다: ${aid}`);
+      return { asset, repl: store.loadReplacement(id, aid) };
+    });
+    const out = buildDir(id);
+    fs.rmSync(out, { recursive: true, force: true });
+    const r = await buildModPck(g.pck, project, items, out);
+    return { fileCount: r.fileCount, replacements: ids.length, pckBytes: fs.statSync(r.pckPath).size };
+  }
+
   async function route(req, res, parts) {
     const m = req.method;
     const [, api, a1, a2, a3, a4, a5] = parts; // '', 'api', ...
@@ -100,6 +125,27 @@ export function createApp({ root, webDir, pathOpts } = {}) {
       if (!a2 && m === 'POST') return json(res, store.createProject(await readJson(req)));
       if (a2 && !a3 && m === 'GET') return json(res, store.getProject(a2));
       if (a2 && !a3 && m === 'PUT') return json(res, store.updateProject(a2, await readJson(req)));
+      if (a2 && a3 === 'build' && m === 'POST') return json(res, await build(a2));
+      if (a2 && a3 === 'install' && m === 'POST') {
+        const modsDir = await requireModsDir();
+        const built = await build(a2);
+        const dest = await installMod(buildDir(a2), modsDir, a2);
+        return json(res, { ...built, installedTo: dest });
+      }
+      if (a2 && a3 === 'uninstall' && m === 'POST') {
+        return json(res, { removed: await uninstallMod(await requireModsDir(), a2) });
+      }
+      if (a2 && a3 === 'status' && m === 'GET') {
+        store.getProject(a2);
+        const { modsDir } = await paths();
+        const dir = modsDir && path.join(modsDir, a2);
+        const installed = !!dir && fs.existsSync(path.join(dir, MARKER));
+        const pckFile = path.join(buildDir(a2), `${a2}.pck`);
+        return json(res, {
+          modsDir, installed, installPath: installed ? dir : null,
+          builtAt: fs.existsSync(pckFile) ? fs.statSync(pckFile).mtime.toISOString() : null,
+        });
+      }
       if (a2 && a3 === 'replacements' && a4) {
         if (!a5 && m === 'PUT') {
           const { files } = await readJson(req);

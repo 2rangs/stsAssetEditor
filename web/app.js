@@ -1,6 +1,7 @@
 import { renderSettings } from './views/settings.js';
 import { renderBrowser } from './views/browser.js';
 import { renderEditor } from './views/editor.js';
+import { renderMod } from './views/mod.js';
 
 export async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
@@ -84,6 +85,7 @@ async function route() {
   try {
     if (page === 'settings') await renderSettings(view);
     else if (page === 'asset') await renderEditor(view, decodeURIComponent(rest.join('/')));
+    else if (page === 'mod') await renderMod(view);
     else await renderBrowser(view);
   } catch (e) {
     view.replaceChildren(h('h1', {}, '불러오지 못했습니다'), h('p', { class: 'err' }, e.message),

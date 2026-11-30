@@ -79,3 +79,45 @@ test('project + replacement upload over HTTP', async () => {
   assert.equal((await j('DELETE', `/api/projects/m1/replacements/${aid}`)).status, 200);
   assert.deepEqual((await j('GET', '/api/projects/m1')).body.replacements, {});
 });
+
+test('build, install, status, uninstall over HTTP', { skip: !real }, async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  const mods = tmp();
+  await j('PUT', '/api/config', { pckPath: real, modsDir: mods });
+  await j('POST', '/api/projects', { id: 'm2', name: 'M2', author: 'me', version: '1.2.3' });
+  const empty = await j('POST', '/api/projects/m2/build');
+  assert.equal(empty.status, 400);
+  assert.match(empty.body.error, /교체본/);
+
+  const sk = Buffer.concat([Buffer.alloc(8, 1), Buffer.from([7]), Buffer.from('4.2.43'), Buffer.alloc(8)]);
+  const files = [
+    { name: 'h.skel', b64: sk.toString('base64') },
+    { name: 'h.atlas', b64: Buffer.from('h.png\nsize:4,4\nr\nbounds:0,0,4,4\n').toString('base64') },
+    { name: 'h.png', b64: solidPng(4, 4, [1, 2, 3, 255]).toString('base64') },
+  ];
+  const aid = encodeURIComponent('animations/characters/ironclad/ironclad_skel_data.tres');
+  assert.equal((await j('PUT', `/api/projects/m2/replacements/${aid}`, { files })).body.ok, true);
+
+  const b = await j('POST', '/api/projects/m2/build');
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.equal(b.body.fileCount, 3);
+  assert.equal((await j('GET', '/api/projects/m2/status')).body.installed, false);
+
+  const inst = await j('POST', '/api/projects/m2/install');
+  assert.equal(inst.status, 200, JSON.stringify(inst.body));
+  const manifest = JSON.parse(fs.readFileSync(path.join(mods, 'm2', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.version, '1.2.3');
+  assert.ok(fs.existsSync(path.join(mods, 'm2', 'm2.pck')));
+  const st = await j('GET', '/api/projects/m2/status');
+  assert.equal(st.body.installed, true);
+  assert.equal(st.body.modsDir, mods);
+
+  assert.equal((await j('POST', '/api/projects/m2/uninstall')).status, 200);
+  assert.ok(!fs.existsSync(path.join(mods, 'm2')));
+});
+
+test('install without modsDir configured gives 409', async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  await j('POST', '/api/projects', { id: 'm3' });
+  assert.equal((await j('POST', '/api/projects/m3/install')).status, 409);
+});
