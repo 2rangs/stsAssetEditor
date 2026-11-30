@@ -1,0 +1,81 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server/api.js';
+import { solidPng } from '../server/png.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api-'));
+const real = process.env.STS2_PCK;
+const servers = [];
+after(() => servers.forEach((s) => s.close()));
+
+async function start(pathOpts) {
+  const dir = tmp();
+  const server = createApp({ root: dir, webDir: path.join(dir, 'web'), pathOpts });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const j = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    return { status: res.status, body: res.headers.get('content-type')?.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') };
+  };
+  return { base, j, dir };
+}
+
+test('config reports problems when game missing, and accepts overrides', async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  const r = await j('GET', '/api/config');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.pckPath, null);
+  assert.ok(r.body.problems.length > 0);
+  const p = await j('PUT', '/api/config', { pckPath: '/nope/x.pck' });
+  assert.equal(p.body.pckPath, '/nope/x.pck');
+  assert.equal(p.body.pckExists, false);
+});
+
+test('assets unavailable without pck gives 409', async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  assert.equal((await j('GET', '/api/assets')).status, 409);
+});
+
+test('assets list and original files', { skip: !real }, async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  await j('PUT', '/api/config', { pckPath: real });
+  const list = await j('GET', '/api/assets');
+  assert.equal(list.status, 200);
+  const iron = list.body.find((a) => a.id === 'animations/characters/ironclad/ironclad_skel_data.tres');
+  assert.ok(iron);
+  const id = encodeURIComponent(iron.id);
+  const skel = await j('GET', `/api/assets/${id}/orig/ironclad.skel`);
+  assert.equal(skel.status, 200);
+  assert.equal(skel.body.subarray(9, 15).toString(), '4.2.43');
+  const atlas = await j('GET', `/api/assets/${id}/orig/ironclad.atlas`);
+  assert.match(atlas.body.toString(), /^ironclad\.png/);
+  const page = await j('GET', `/api/assets/${id}/orig/ironclad_2.png`);
+  assert.equal(page.type, 'image/webp');
+  assert.equal((await j('GET', `/api/assets/${id}/orig/nope.png`)).status, 404);
+  const refs = await j('GET', `/api/assets/${id}/refs`);
+  assert.deepEqual(refs.body.slots.sort(), ['eye_attach_slot', 'slash_mesh']);
+});
+
+test('project + replacement upload over HTTP', async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  assert.equal((await j('POST', '/api/projects', { id: 'm1', name: 'M1' })).status, 200);
+  const sk = Buffer.concat([Buffer.alloc(8, 1), Buffer.from([7]), Buffer.from('4.2.43'), Buffer.alloc(8)]);
+  const files = [
+    { name: 'h.skel', b64: sk.toString('base64') },
+    { name: 'h.atlas', b64: Buffer.from('h.png\nsize:4,4\nr\nbounds:0,0,4,4\n').toString('base64') },
+    { name: 'h.png', b64: solidPng(4, 4, [1, 2, 3, 255]).toString('base64') },
+  ];
+  const aid = encodeURIComponent('animations/monsters/architect/architect_skel_data.tres');
+  const up = await j('PUT', `/api/projects/m1/replacements/${aid}`, { files });
+  assert.equal(up.body.ok, true, JSON.stringify(up.body));
+  const png = await j('GET', `/api/projects/m1/replacements/${aid}/h.png`);
+  assert.equal(png.type, 'image/png');
+  const bad = await j('PUT', `/api/projects/m1/replacements/${aid}`, { files: files.slice(0, 2) });
+  assert.equal(bad.body.ok, false);
+  assert.equal((await j('DELETE', `/api/projects/m1/replacements/${aid}`)).status, 200);
+  assert.deepEqual((await j('GET', '/api/projects/m1')).body.replacements, {});
+});

@@ -1,0 +1,152 @@
+// HTTP API + static UI. No dependencies (node:http).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { effectivePaths, loadConfig, saveConfig, scanModLog } from './config.js';
+import { openPck, readPckFile } from './pck.js';
+import { buildCatalog, resolveImported, readAtlasText } from './catalog.js';
+import { ctexToBrowserImage } from './ctex.js';
+import { sceneRefs } from './godot.js';
+import { createProjectStore } from './projects.js';
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const MAX_BODY = 200 * 1024 * 1024;
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+export function createApp({ root, webDir, pathOpts } = {}) {
+  const configFile = path.join(root, 'config.json');
+  const cacheDir = path.join(root, 'cache');
+  const store = createProjectStore(path.join(root, 'projects'));
+  let gameState = null; // { pckPath, pck, catalog }
+
+  const paths = () => effectivePaths(configFile, pathOpts);
+
+  async function game() {
+    const { pckPath, pckExists } = await paths();
+    if (!pckExists) throw new HttpError(409, '게임 .pck 경로가 설정되지 않았거나 파일이 없습니다. 설정 화면에서 경로를 확인하세요.');
+    if (gameState?.pckPath !== pckPath) {
+      const pck = await openPck(pckPath);
+      gameState = { pckPath, pck, catalog: await buildCatalog(pck, cacheDir) };
+    }
+    return gameState;
+  }
+
+  async function asset(id) {
+    const g = await game();
+    const a = g.catalog.find((x) => x.id === id);
+    if (!a) throw new HttpError(404, `에셋 없음: ${id}`);
+    return { g, a };
+  }
+
+  async function sendOrig(res, id, file) {
+    const { g, a } = await asset(id);
+    if (file === path.posix.basename(a.skelPath)) {
+      return send(res, 200, await readPckFile(g.pck, await resolveImported(g.pck, a.skelPath)), 'application/octet-stream');
+    }
+    if (file === path.posix.basename(a.atlasPath)) {
+      return send(res, 200, Buffer.from(await readAtlasText(g.pck, a.atlasPath)), 'text/plain; charset=utf-8');
+    }
+    const page = a.pages.find((p) => path.posix.basename(p) === file);
+    if (!page) throw new HttpError(404, `파일 없음: ${file}`);
+    const img = await ctexToBrowserImage(await readPckFile(g.pck, await resolveImported(g.pck, page)), cacheDir);
+    return send(res, 200, img.data, img.mime, { 'cache-control': 'max-age=86400' });
+  }
+
+  async function refs(id) {
+    const { g, a } = await asset(id);
+    const bones = new Set(), slots = new Set();
+    for (const s of a.scenes) {
+      const r = sceneRefs((await readPckFile(g.pck, s)).toString('utf8'));
+      r.bones.forEach((b) => bones.add(b)); r.slots.forEach((x) => slots.add(x));
+    }
+    return { scenes: a.scenes, bones: [...bones], slots: [...slots] };
+  }
+
+  async function route(req, res, parts) {
+    const m = req.method;
+    const [, api, a1, a2, a3, a4, a5] = parts; // '', 'api', ...
+    if (api !== 'api') return serveStatic(res, webDir, parts.slice(1).join('/'));
+
+    if (a1 === 'config') {
+      if (!a2 && m === 'GET') return json(res, await paths());
+      if (!a2 && m === 'PUT') {
+        const body = await readJson(req);
+        const cfg = loadConfig(configFile);
+        for (const k of ['pckPath', 'modsDir', 'logPath']) if (k in body) cfg[k] = body[k] || undefined;
+        saveConfig(configFile, cfg);
+        gameState = null;
+        return json(res, await paths());
+      }
+      if (a2 === 'create-mods-dir' && m === 'POST') {
+        const p = await paths();
+        if (!p.modsDir) throw new HttpError(409, '모드 폴더 경로가 없습니다');
+        fs.mkdirSync(p.modsDir, { recursive: true });
+        return json(res, await paths());
+      }
+    }
+    if (a1 === 'log' && m === 'GET') return json(res, { lines: await scanModLog((await paths()).logPath) });
+
+    if (a1 === 'assets' && m === 'GET') {
+      if (!a2) return json(res, (await game()).catalog);
+      const id = a2;
+      if (a3 === 'thumb') { const { a } = await asset(id); return sendOrig(res, id, path.posix.basename(a.pages[0])); }
+      if (a3 === 'refs') return json(res, await refs(id));
+      if (a3 === 'orig' && a4) return sendOrig(res, id, a4);
+    }
+
+    if (a1 === 'projects') {
+      if (!a2 && m === 'GET') return json(res, store.listProjects());
+      if (!a2 && m === 'POST') return json(res, store.createProject(await readJson(req)));
+      if (a2 && !a3 && m === 'GET') return json(res, store.getProject(a2));
+      if (a2 && !a3 && m === 'PUT') return json(res, store.updateProject(a2, await readJson(req)));
+      if (a2 && a3 === 'replacements' && a4) {
+        if (!a5 && m === 'PUT') {
+          const { files } = await readJson(req);
+          if (!Array.isArray(files)) throw new HttpError(400, 'files 배열이 필요합니다');
+          return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') }))));
+        }
+        if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 && m === 'GET') {
+          const data = store.readReplacementFile(a2, a4, a5);
+          const ext = path.extname(a5).toLowerCase();
+          return send(res, 200, data, ext === '.png' ? 'image/png' : ext === '.atlas' ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+        }
+      }
+    }
+    throw new HttpError(404, `없는 API: ${m} ${req.url}`);
+  }
+
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://x');
+      const parts = url.pathname.split('/').map((s) => decodeURIComponent(s));
+      await route(req, res, parts);
+    } catch (e) {
+      const status = e.status || (e.code === 'ENOENT' ? 404 : 500);
+      if (status >= 500) console.error(e);
+      if (!res.headersSent) json(res, { error: e.message }, status);
+      else res.end();
+    }
+  });
+}
+
+function send(res, status, data, type, headers = {}) {
+  res.writeHead(status, { 'content-type': type, 'content-length': data.length, ...headers });
+  res.end(data);
+}
+function json(res, obj, status = 200) {
+  send(res, status, Buffer.from(JSON.stringify(obj)), 'application/json; charset=utf-8');
+}
+async function readJson(req) {
+  const chunks = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > MAX_BODY) throw new HttpError(413, '업로드가 너무 큽니다'); chunks.push(c); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new HttpError(400, 'JSON 형식이 아닙니다'); }
+}
+function serveStatic(res, webDir, rel) {
+  const file = path.resolve(webDir, rel || 'index.html');
+  if (!file.startsWith(path.resolve(webDir) + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    throw new HttpError(404, '파일 없음');
+  }
+  send(res, 200, fs.readFileSync(file), MIME[path.extname(file)] || 'application/octet-stream');
+}
