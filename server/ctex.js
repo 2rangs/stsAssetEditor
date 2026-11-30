@@ -29,8 +29,12 @@ export function parseCtex(buf) {
   };
 }
 
+// Godot's Image::lossless_unpack_png expects the stored data to start with the fourcc "PNG ".
+const PNG_FOURCC = Buffer.from('PNG ', 'latin1');
+
 export function pngToCtex(png, template) {
   const { width, height } = pngSize(png);
+  const data = Buffer.concat([PNG_FOURCC, png]);
   const head = Buffer.alloc(0x38);
   head.write('GST2', 0, 'latin1');
   head.writeUInt32LE(1, 4);
@@ -43,8 +47,8 @@ export function pngToCtex(png, template) {
   head.writeUInt16LE(height, 0x2a);
   head.writeUInt32LE(0, 0x2c);
   head.writeUInt32LE(FORMAT_RGBA8, 0x30);
-  head.writeUInt32LE(png.length, 0x34);
-  return Buffer.concat([head, png]);
+  head.writeUInt32LE(data.length, 0x34);
+  return Buffer.concat([head, data]);
 }
 
 function sizedPayload(buf, h) {
@@ -52,17 +56,22 @@ function sizedPayload(buf, h) {
   return buf.subarray(h.payloadOffset + 4, h.payloadOffset + 4 + len);
 }
 
+function pngPayload(buf, h) {
+  const p = sizedPayload(buf, h);
+  return p.subarray(0, 4).equals(PNG_FOURCC) ? p.subarray(4) : p;
+}
+
 export async function ctexToBrowserImage(buf, cacheDir) {
   const h = parseCtex(buf);
   if (h.dataFormat === DATA_FORMAT.WEBP) return { mime: 'image/webp', data: sizedPayload(buf, h) };
-  if (h.dataFormat === DATA_FORMAT.PNG) return { mime: 'image/png', data: sizedPayload(buf, h) };
+  if (h.dataFormat === DATA_FORMAT.PNG) return { mime: 'image/png', data: pngPayload(buf, h) };
   return { mime: 'image/png', data: await ctexToPng(buf, cacheDir) };
 }
 
 // Any ctex → PNG bytes (uses macOS sips for WebP and DXT/BC7). Cached by content hash.
 export async function ctexToPng(buf, cacheDir) {
   const h = parseCtex(buf);
-  if (h.dataFormat === DATA_FORMAT.PNG) return sizedPayload(buf, h);
+  if (h.dataFormat === DATA_FORMAT.PNG) return pngPayload(buf, h);
   fs.mkdirSync(cacheDir, { recursive: true });
   const key = crypto.createHash('sha1').update(buf).digest('hex');
   const out = path.join(cacheDir, `${key}.png`);

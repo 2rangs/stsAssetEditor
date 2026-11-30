@@ -52,3 +52,14 @@ test('bc7 ctex decodes to cropped png', async () => {
   assert.equal(img.mime, 'image/png');
   assert.deepEqual(pngSize(img.data), { width: 85, height: 85 });
 });
+
+test('png ctex payload has Godot "PNG " fourcc (lossless_unpack_png)', () => {
+  const png = solidPng(3, 2, [9, 9, 9, 255]);
+  const c = pngToCtex(png);
+  const h = parseCtex(c);
+  const size = c.readUInt32LE(h.payloadOffset);
+  const payload = c.subarray(h.payloadOffset + 4, h.payloadOffset + 4 + size);
+  assert.equal(payload.subarray(0, 4).toString('latin1'), 'PNG ');
+  assert.deepEqual(payload.subarray(4), png);
+  assert.equal(c.length, h.payloadOffset + 4 + size);
+});
