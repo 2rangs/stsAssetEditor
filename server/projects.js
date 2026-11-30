@@ -6,7 +6,7 @@ import { atlasPages } from './godot.js';
 import { convertTo42, detectSpineVersion, listAnimations, transformSkeleton } from './spine-convert.js';
 import { isPng, pngSize } from './png.js';
 import { buildSpriteSkeleton } from './sprite-rig.js';
-import { buildPuppetSkeleton } from './puppet-rig.js';
+import { buildPuppetSkeleton, boneGroupFor } from './puppet-rig.js';
 import { readSkeleton, loadRuntime } from './spine-runtimes.js';
 
 const SAFE_NAME = /^[^/\\]+$/;
@@ -256,6 +256,33 @@ export function createProjectStore(dir) {
     return { ...r, replacement: p.replacements[assetId] };
   }
 
+  // Layers (e.g. from a See-through PSD), already packed into atlas pages by the browser → layered puppet.
+  // Layer names become slot/region names (sanitized); unnamed bone groups come from the names.
+  function createFromLayers(id, assetId, { canvas, pages, parts, joints, facing = 'right' }, game = null) {
+    const errors = [];
+    const cleanName = (n, i) => (String(n).replace(/[^\w\-가-힣]+/g, '_').replace(/^_+|_+$/g, '') || `layer${i}`);
+    const pageFiles = (pages || []).map((pg, i) => ({ name: `${cleanName(String(pg.name).replace(/\.png$/i, ''), i)}.png`, data: pg.data }));
+    pageFiles.forEach((pg) => { if (!isPng(pg.data)) errors.push(`${pg.name} 은 PNG여야 합니다`); });
+    if (!parts?.length) errors.push('레이어가 없습니다');
+    if (errors.length) return { ok: false, errors };
+    const pageName = new Map((pages || []).map((pg, i) => [pg.name, pageFiles[i].name]));
+    const used = new Set();
+    const cleanParts = parts.map((p, i) => {
+      let n = cleanName(p.name, i); while (used.has(n)) n += '_'; used.add(n);
+      return { ...p, name: n, page: pageName.get(p.page) ?? p.page, bones: p.bones ?? boneGroupFor(p.name) };
+    });
+    const { skel, atlasText } = buildPuppetSkeleton({
+      image: { name: 'layers.png', width: canvas.width, height: canvas.height }, joints,
+      parts: cleanParts, pages: pageFiles.map((pg) => ({ name: pg.name, ...pngSize(pg.data) })), game,
+    });
+    const r = setReplacement(id, assetId, [{ name: 'puppet.skel', data: skel }, { name: 'puppet.atlas', data: Buffer.from(atlasText) }, ...pageFiles]);
+    if (!r.ok) return r;
+    const p = getProject(id);
+    Object.assign(p.replacements[assetId], { fromPuppet: true, fromLayers: true, joints, facing });
+    save(p);
+    return { ...r, replacement: p.replacements[assetId] };
+  }
+
   const SCALE_MIN = 0.01, SCALE_MAX = 100;
   function setScale(id, assetId, scale) {
     const p = getProject(id);
@@ -279,5 +306,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages, setMotionPath, setCustomAnimation, boneInfo, createFromPuppet };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages, setMotionPath, setCustomAnimation, boneInfo, createFromPuppet, createFromLayers };
 }

@@ -201,3 +201,25 @@ test('motion paths are stored per animation and applied to the served skeleton',
   assert.equal(s.getProject('my_mod').replacements[ASSET].motions.attack, undefined);
   assert.throws(() => s.setMotionPath('my_mod', ASSET, 'attack', [[0, 'x']]), /좌표/);
 });
+
+test('createFromLayers builds a layered puppet replacement from packed pages', () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const joints = { neck: [50, 20], pelvis: [50, 60], shoulder_r: [60, 25], elbow_r: [70, 40], hand_r: [75, 55], hip_l: [45, 62], knee_l: [44, 80], foot_l: [44, 98] };
+  const full = (c, r) => ({ cols: c, rows: r, cells: new Array(c * r).fill(1) });
+  const r = s.createFromLayers('my_mod', ASSET, {
+    canvas: { width: 100, height: 100 },
+    pages: [{ name: 'layers.png', data: solidPng(64, 64, [200, 100, 50, 255]) }],
+    parts: [
+      { name: 'torso', page: 'layers.png', rect: { x: 40, y: 20, w: 20, h: 40 }, pagePos: { x: 0, y: 0 }, mask: full(2, 4), bones: null },
+      { name: 'arm r', page: 'layers.png', rect: { x: 60, y: 25, w: 18, h: 32 }, pagePos: { x: 22, y: 0 }, mask: full(2, 3), bones: null },
+    ],
+    joints, facing: 'right',
+  }, null);
+  assert.equal(r.ok, true, r.errors?.join());
+  const rep = s.getProject('my_mod').replacements[ASSET];
+  assert.equal(rep.fromPuppet, true);
+  const atlasText = s.readReplacementFile('my_mod', ASSET, rep.atlas).toString();
+  const d = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, rep.skel), atlasText);
+  assert.deepEqual(d.slots.map((x) => x.name), ['torso', 'arm_r']);
+  assert.ok(d.findBone('upper_arm_r'));
+});

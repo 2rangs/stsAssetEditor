@@ -4,6 +4,7 @@ import { compare, summarize, suggestMapping } from './validate.js';
 import { createPartsMap, regionOutlines } from './partsmap.js';
 import { createRepaintPanel } from './aipanel.js';
 import { jointEditor, coverageMask, createTalkPanel } from './puppet.js';
+import { readPsdLayers, layerMask, packLayers, compositeLayers, layerTable } from './layers.js';
 
 const IDLE_CANDIDATES = ['idle_loop', 'idle', 'Idle'];
 const basename = (p) => p.split('/').pop();
@@ -165,12 +166,13 @@ export async function renderEditor(view, assetId) {
   }
 
   function dropZone() {
-    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.json,.atlas,.png,.jpg,.jpeg,.webp', hidden: true, onchange: () => upload(input.files) });
+    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.json,.atlas,.png,.jpg,.jpeg,.webp,.psd', hidden: true, onchange: () => upload(input.files) });
     const zone = h('div', { class: 'drop' },
       h('strong', {}, 'Spine 파일을 여기에 놓으세요'),
       h('span', {}, '.skel 또는 .json 1개 + .atlas 1개 + atlas가 쓰는 .png 전부'),
       h('span', { class: 'muted' }, 'Spine 4.0·4.1 파일은 4.2로 자동 변환됩니다'),
       h('span', { class: 'muted' }, '완성된 그림(PNG·JPG)만 놓으면 그림으로 캐릭터를 만들어요'),
+      h('span', { class: 'muted' }, '레이어가 나뉜 PSD(See-through 등)를 놓으면 부위별로 움직이는 캐릭터를 만들어요'),
       h('button', { onclick: () => input.click() }, '파일 고르기'),
       input);
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
@@ -185,6 +187,8 @@ export async function renderEditor(view, assetId) {
       return createProjectFlow();
     }
     const list = [...fileList];
+    const psd = list.find((f) => /\.psd$/i.test(f.name));
+    if (psd) return psdFlow(psd);
     const isSpine = (f) => /\.(skel|json|atlas)$/i.test(f.name);
     if (list.length && !list.some(isSpine) && list.every((f) => f.type.startsWith('image/'))) return imagesFlow(list);
     try {
@@ -564,6 +568,39 @@ export async function renderEditor(view, assetId) {
       } }, images.length === 1 ? '간단히: 그림 통째로 움직이기' : '캐릭터 만들기'),
       images.length === 1 ? [' ', h('button', { class: 'primary', onclick: () => openPuppet(images[0]) }, '관절 잡아서 움직이기 (Claude)')] : null,
       ' ', h('button', { onclick: () => showReplacement() }, '취소')));
+    replSide.querySelector('.drop')?.remove();
+    replSide.append(panel);
+  }
+
+  // Layered PSD → layer table + joints → layered puppet
+  async function psdFlow(file) {
+    let doc;
+    try { doc = await readPsdLayers(file); } catch (e) { return toast(`PSD를 읽지 못했습니다: ${e.message}`, 'error'); }
+    const cell = Math.max(4, Math.round(doc.height / 28));
+    const table = layerTable(doc.layers);
+    const comp = compositeLayers(doc.width, doc.height, doc.layers);
+    const url = comp.toDataURL('image/png');
+    const editor = jointEditor({
+      image: { name: file.name.replace(/\.psd$/i, '.png'), b64: url.split(',')[1], url, width: doc.width, height: doc.height },
+      onCancel: () => showReplacement(),
+      onCreate: async (joints, facing) => {
+        const { pages, spots } = packLayers(doc.layers);
+        const groups = table.groups();
+        const parts = doc.layers.map((l, i) => ({ name: l.name, page: spots[i].page, rect: l.rect, pagePos: { x: spots[i].x, y: spots[i].y }, mask: layerMask(l.canvas, cell), bones: groups[i] }));
+        const r = await api('PUT', `${repUrl()}/from-layers`, {
+          canvas: { width: doc.width, height: doc.height }, parts, joints, facing,
+          pages: pages.map((pg) => ({ name: pg.name, b64: pg.canvas.toDataURL('image/png').split(',')[1] })),
+        });
+        if (!r.ok) throw new Error(r.errors.join('\n'));
+        await state.loadProject(); renderProjectPicker();
+        toast(`레이어 ${parts.length}개로 부위별로 움직이는 캐릭터를 만들었어요`);
+        await showReplacement();
+      },
+    });
+    const panel = h('div', { class: 'drop joint-editor' },
+      h('strong', {}, `PSD 레이어 ${doc.layers.length}개 (${doc.width}×${doc.height})`),
+      h('p', { class: 'muted' }, '각 레이어가 따라 움직일 부위예요. "이름으로 자동"은 hair·face·handwear_l·legwear 같은 이름을 보고 정해요. 그다음 관절을 찍으세요.'),
+      table.el, editor);
     replSide.querySelector('.drop')?.remove();
     replSide.append(panel);
   }

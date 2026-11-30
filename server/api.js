@@ -204,6 +204,13 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
           return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), { basedOnOriginal: !!basedOnOriginal }));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'from-layers' && m === 'PUT') {
+          const b = await readJson(req);
+          return json(res, store.createFromLayers(a2, a4, {
+            canvas: b.canvas, parts: b.parts, joints: b.joints, facing: b.facing,
+            pages: (b.pages || []).map((pg) => ({ name: String(pg.name), data: Buffer.from(String(pg.b64 || ''), 'base64') })),
+          }, await gameInfoOrNull(a4)));
+        }
         if (a5 === 'from-puppet' && m === 'PUT') {
           const { image, joints, mask, facing } = await readJson(req);
           return json(res, store.createFromPuppet(a2, a4, { name: String(image?.name || 'character.png'), data: Buffer.from(String(image?.b64 || ''), 'base64') }, joints, mask, await gameInfoOrNull(a4), facing));

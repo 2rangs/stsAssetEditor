@@ -214,3 +214,7 @@ section.full { margin-top: 1rem; }
 .talk textarea { width: 100%; }
 .talk .chips { display: flex; gap: .3rem; flex-wrap: wrap; margin: .4rem 0; }
 .talk input[type=text] { width: auto; flex: 1; min-width: 240px; }
+
+.layers .layer-thumb { display: block; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 8px 8px; }
+.layers td, .layers th { vertical-align: middle; }
+.drop.joint-editor .drop.joint-editor { position: static; border: 0; padding: 0; }
