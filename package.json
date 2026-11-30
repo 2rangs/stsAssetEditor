@@ -6,9 +6,13 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test test/",
-    "vendor": "node scripts/vendor.js"
+    "vendor": "node scripts/vendor.js",
+    "fixtures": "node scripts/fixtures.js"
   },
   "devDependencies": {
-    "@esotericsoftware/spine-player": "~4.2.120"
+    "@esotericsoftware/spine-core": "~4.2.120",
+    "@esotericsoftware/spine-player": "~4.2.120",
+    "spine-core-40": "npm:@esotericsoftware/spine-core@^4.0.31",
+    "spine-core-41": "npm:@esotericsoftware/spine-core@^4.1.56"
   }
 }

@@ -26,7 +26,7 @@ npm start
 
 - 로컬 모드 폴더: macOS `SlayTheSpire2.app/Contents/MacOS/mods/<id>/`, Windows는 같은 규칙으로 `<설치 폴더>/mods/<id>/`(Windows는 실기 확인 전).
 - 모드 = `manifest.json` + `<id>.pck`. 게임이 모드를 켜면 세이브는 `modded/` 아래 별도 세이브를 씁니다.
-- 교체본은 Spine **4.2 바이너리 `.skel`** 만 받습니다.
+- 교체본은 Spine **4.0 / 4.1 / 4.2** 의 `.skel` 또는 `.json` 을 받습니다. 4.2가 아니면 올릴 때 4.2 바이너리로 자동 변환합니다(각 버전 공식 런타임으로 읽고 4.2 형식으로 다시 씀). 3.8 이하는 지원하지 않습니다.
 
 ## 아직 안 된 것
 
@@ -37,6 +37,7 @@ npm start
 ```bash
 npm test
 STS2_PCK="<게임 .pck 경로>" npm test   # 실제 게임 파일을 쓰는 테스트 포함
+npm run fixtures                          # 변환기 테스트용 Spine 공식 예제(hero 4.0/4.1/4.2)를 cache/ 에 받기
 ```
 
 설계: `docs/2026-11-30-sts2-mod-studio-design.md` · 구현 계획: `docs/superpowers/plans/2026-11-30-sts2-mod-studio.md`

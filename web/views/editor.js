@@ -130,10 +130,11 @@ export async function renderEditor(view, assetId) {
   }
 
   function dropZone() {
-    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.atlas,.png', hidden: true, onchange: () => upload(input.files) });
+    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.json,.atlas,.png', hidden: true, onchange: () => upload(input.files) });
     const zone = h('div', { class: 'drop' },
-      h('strong', {}, 'Spine 4.2 파일을 여기에 놓으세요'),
-      h('span', {}, '.skel 1개 + .atlas 1개 + atlas가 쓰는 .png 전부'),
+      h('strong', {}, 'Spine 파일을 여기에 놓으세요'),
+      h('span', {}, '.skel 또는 .json 1개 + .atlas 1개 + atlas가 쓰는 .png 전부'),
+      h('span', { class: 'muted' }, 'Spine 4.0·4.1 파일은 4.2로 자동 변환됩니다'),
       h('button', { onclick: () => input.click() }, '파일 고르기'),
       input);
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
@@ -153,7 +154,7 @@ export async function renderEditor(view, assetId) {
       if (!r.ok) { renderChecks(r.errors); toast('교체본을 저장하지 못했습니다. 아래 오류를 확인하세요.', 'error'); return; }
       await state.loadProject();
       renderProjectPicker();
-      toast('교체본을 저장했습니다');
+      toast(r.convertedFrom ? `Spine ${r.convertedFrom} 파일을 4.2로 변환해서 저장했습니다` : '교체본을 저장했습니다');
       await showReplacement();
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -161,7 +162,7 @@ export async function renderEditor(view, assetId) {
   async function showReplacement() {
     players.repl?.dispose?.(); players.repl = null; summaries.repl = null;
     const rep = state.project?.replacements?.[asset.id];
-    const head = h('div', { class: 'who' }, '교체본', h('small', {}, rep ? `${rep.skel} · 페이지 ${rep.pages.length}장` : ''));
+    const head = h('div', { class: 'who' }, '교체본', h('small', {}, rep ? `${rep.skel} · 페이지 ${rep.pages.length}장${rep.convertedFrom ? ` · ${rep.convertedFrom}에서 변환` : ''}` : ''));
     replEl.replaceChildren();
     if (!rep) {
       replSide.replaceChildren(head, dropZone());

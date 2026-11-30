@@ -21,11 +21,11 @@ test('create, list, get project', () => {
   assert.throws(() => s.createProject({ ...meta, id: 'Bad Id' }), /ID/);
 });
 
-test('rejects 4.1 skel', () => {
+test('broken 4.1 skel reports a conversion failure', () => {
   const s = createProjectStore(tmp()); s.createProject(meta);
   const r = s.setReplacement('my_mod', ASSET, [{ name: 'a.skel', data: skel('4.1.20') }, { name: 'a.atlas', data: Buffer.from(atlas('a.png')) }, { name: 'a.png', data: solidPng(4, 4, [0, 0, 0, 255]) }]);
   assert.equal(r.ok, false);
-  assert.match(r.errors.join(' '), /4\.2/);
+  assert.match(r.errors.join(' '), /4\.1 파일을 4\.2로 변환하지 못했습니다/);
   assert.deepEqual(s.getProject('my_mod').replacements, {});
 });
 
@@ -57,4 +57,36 @@ test('rejects unsafe upload names', () => {
   const s = createProjectStore(tmp()); s.createProject(meta);
   const r = s.setReplacement('my_mod', ASSET, [{ name: '../x.skel', data: skel('4.2.43') }]);
   assert.equal(r.ok, false);
+});
+
+import { skelVersion } from '../server/godot.js';
+const heroDir = new URL('../cache/fixtures/spine/4.1/', import.meta.url);
+const haveHero = fs.existsSync(new URL('hero-pro.skel', heroDir));
+const heroFiles = (skelName) => [
+  { name: skelName, data: fs.readFileSync(new URL(skelName, heroDir)) },
+  { name: 'hero.atlas', data: fs.readFileSync(new URL('hero.atlas', heroDir)) },
+  { name: 'hero.png', data: fs.readFileSync(new URL('hero.png', heroDir)) },
+];
+
+test('4.1 binary upload is converted to 4.2', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const r = s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  assert.equal(r.ok, true, r.errors.join());
+  assert.equal(r.convertedFrom, '4.1');
+  assert.match(skelVersion(s.loadReplacement('my_mod', ASSET).skel), /^4\.2\./);
+});
+
+test('4.1 JSON upload is converted to a 4.2 .skel', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const r = s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.json'));
+  assert.equal(r.ok, true, r.errors.join());
+  assert.equal(r.replacement.skel, 'hero-pro.skel');
+  assert.match(skelVersion(s.loadReplacement('my_mod', ASSET).skel), /^4\.2\./);
+});
+
+test('3.8 upload is rejected with the supported versions', () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const r = s.setReplacement('my_mod', ASSET, [{ name: 'a.json', data: Buffer.from('{"skeleton":{"spine":"3.8.99"}}') }, { name: 'a.atlas', data: Buffer.from(atlas('a.png')) }, { name: 'a.png', data: solidPng(4, 4, [0, 0, 0, 255]) }]);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join(' '), /4\.0, 4\.1, 4\.2/);
 });

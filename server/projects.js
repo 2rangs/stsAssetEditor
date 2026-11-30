@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertModId } from './modbuild.js';
-import { assertSkel42, atlasPages } from './godot.js';
+import { atlasPages } from './godot.js';
+import { convertTo42, detectSpineVersion } from './spine-convert.js';
 import { isPng } from './png.js';
 
 const SAFE_NAME = /^[^/\\]+$/;
@@ -45,13 +46,14 @@ export function createProjectStore(dir) {
     const p = getProject(id);
     const errors = [];
     if (files.some((f) => !SAFE_NAME.test(f.name) || f.name.startsWith('.'))) errors.push('파일 이름에 경로 문자를 쓸 수 없습니다');
-    const skels = files.filter((f) => f.name.toLowerCase().endsWith('.skel'));
+    // Skeleton: a binary .skel, or a Spine JSON export (.json with a "skeleton" header).
+    const isJsonSkeleton = (f) => f.name.toLowerCase().endsWith('.json') && f.data[0] === 0x7b && /"skeleton"\s*:/.test(f.data.subarray(0, 512).toString('utf8'));
+    const skels = files.filter((f) => f.name.toLowerCase().endsWith('.skel') || isJsonSkeleton(f));
     const atlases = files.filter((f) => f.name.toLowerCase().endsWith('.atlas'));
     const pngs = new Map(files.filter((f) => f.name.toLowerCase().endsWith('.png')).map((f) => [f.name, f.data]));
-    if (skels.length !== 1) errors.push(`.skel 파일이 정확히 1개 필요합니다 (받은 개수: ${skels.length})`);
+    if (skels.length !== 1) errors.push(`스켈레톤 파일(.skel 또는 Spine .json)이 정확히 1개 필요합니다 (받은 개수: ${skels.length})`);
     if (atlases.length !== 1) errors.push(`.atlas 파일이 정확히 1개 필요합니다 (받은 개수: ${atlases.length})`);
     let pages = [];
-    if (skels.length === 1) { try { assertSkel42(skels[0].data); } catch (e) { errors.push(e.message); } }
     if (atlases.length === 1) {
       pages = atlasPages(atlases[0].data.toString('utf8'));
       if (!pages.length) errors.push('atlas에서 페이지를 찾지 못했습니다');
@@ -59,17 +61,32 @@ export function createProjectStore(dir) {
       if (missing.length) errors.push(`atlas가 참조하는 이미지가 없습니다: ${missing.join(', ')}`);
       for (const pg of pages) if (pngs.has(pg) && !isPng(pngs.get(pg))) errors.push(`${pg} 가 PNG가 아닙니다`);
     }
+    let skelOut = null, convertedFrom = null;
+    if (skels.length === 1 && atlases.length === 1 && !errors.length) {
+      const src = skels[0];
+      const version = detectSpineVersion(src.data);
+      const isBinary42 = version === '4.2' && src.data[0] !== 0x7b;
+      if (isBinary42) skelOut = { name: src.name, data: src.data };
+      else {
+        try {
+          skelOut = { name: src.name.replace(/\.(skel|json)$/i, '') + '.skel', data: convertTo42(src.data, atlases[0].data.toString('utf8')) };
+          convertedFrom = src.data[0] === 0x7b ? `${version} JSON` : version;
+        } catch (e) {
+          errors.push(/지원하지 않습니다/.test(e.message) ? e.message : `${version} 파일을 4.2로 변환하지 못했습니다: ${e.message}`);
+        }
+      }
+    }
     if (errors.length) return { ok: false, errors };
 
     const d = path.join(projDir(id), encodeAsset(assetId));
     fs.rmSync(d, { recursive: true, force: true });
     fs.mkdirSync(d, { recursive: true });
-    fs.writeFileSync(path.join(d, skels[0].name), skels[0].data);
+    fs.writeFileSync(path.join(d, skelOut.name), skelOut.data);
     fs.writeFileSync(path.join(d, atlases[0].name), atlases[0].data);
     for (const pg of pages) fs.writeFileSync(path.join(d, pg), pngs.get(pg));
-    p.replacements[assetId] = { skel: skels[0].name, atlas: atlases[0].name, pages, updatedAt: new Date().toISOString() };
+    p.replacements[assetId] = { skel: skelOut.name, atlas: atlases[0].name, pages, convertedFrom, updatedAt: new Date().toISOString() };
     save(p);
-    return { ok: true, errors: [], replacement: p.replacements[assetId] };
+    return { ok: true, errors: [], convertedFrom, replacement: p.replacements[assetId] };
   }
 
   function removeReplacement(id, assetId) {
