@@ -182,3 +182,34 @@ test('served and built skeleton carry game events and fallbacks', { skip: !real 
   const evs = d.findAnimation('attack').timelines.find((t) => t instanceof S.EventTimeline).events.map((e) => e.data.name);
   assert.ok(evs.includes('attack_slash_start'), evs.join());
 });
+
+test('NovelAI settings never echo the token; generate proxies to NovelAI', async () => {
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  let seenAuth = null;
+  const fake = http.createServer(async (req, res) => {
+    seenAuth = req.headers.authorization; for await (const _ of req);
+    const { default: zlib } = await import('node:zlib');
+    const comp = zlib.deflateRawSync(png), name = Buffer.from('image_0.png');
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(8, 8); h.writeUInt32LE(comp.length, 18); h.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(comp.length, 20); c.writeUInt16LE(name.length, 28);
+    const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + name.length, 12); e.writeUInt32LE(30 + name.length + comp.length, 16);
+    res.writeHead(200, { 'content-type': 'application/zip' }); res.end(Buffer.concat([h, name, comp, c, name, e]));
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r)); servers.push(fake);
+  const dir = tmp();
+  const server = createApp({ root: dir, webDir: dir, pathOpts: { platform: 'darwin', home: tmp(), env: {} }, novelaiEndpoint: `http://127.0.0.1:${fake.address().port}` });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); servers.push(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (m, u, b) => { const r = await fetch(base + u, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
+
+  assert.equal((await call('POST', '/api/ai/generate', { prompt: 'x' })).status, 401);
+  const put = await call('PUT', '/api/config', { novelaiToken: 'pst-secret', novelaiModel: 'nai-diffusion-4-5-full' });
+  assert.equal(put.body.novelai.tokenSet, true);
+  assert.equal(put.body.novelai.model, 'nai-diffusion-4-5-full');
+  assert.ok(!JSON.stringify(put.body).includes('pst-secret'));
+  assert.ok(!JSON.stringify((await call('GET', '/api/config')).body).includes('pst-secret'));
+  const gen = await call('POST', '/api/ai/generate', { prompt: '1girl', width: 64, height: 64 });
+  assert.equal(gen.status, 200, JSON.stringify(gen.body));
+  assert.equal(seenAuth, 'Bearer pst-secret');
+  assert.deepEqual(Buffer.from(gen.body.images[0], 'base64'), png);
+});

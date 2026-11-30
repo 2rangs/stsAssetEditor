@@ -4,7 +4,8 @@ import path from 'node:path';
 import { assertModId } from './modbuild.js';
 import { atlasPages } from './godot.js';
 import { convertTo42, detectSpineVersion, listAnimations, transformSkeleton } from './spine-convert.js';
-import { isPng } from './png.js';
+import { isPng, pngSize } from './png.js';
+import { buildSpriteSkeleton } from './sprite-rig.js';
 
 const SAFE_NAME = /^[^/\\]+$/;
 const encodeAsset = (assetId) => encodeURIComponent(assetId);
@@ -166,6 +167,24 @@ export function createProjectStore(dir) {
     return clean;
   }
 
+  // Finished pictures (PNG) → a sprite skeleton with procedural motions for every game animation.
+  // assign: { gameAnimation: imageName } picks a picture per motion; the rest use the idle picture.
+  function createFromImages(id, assetId, images, assign = {}, game = null) {
+    const errors = [];
+    const clean = images.map((im, i) => ({ ...im, name: (String(im.name).replace(/[^\w.\-가-힣]+/g, '_').replace(/^\.+/, '') || `image${i}`).replace(/(\.png)?$/i, '.png') }));
+    for (const im of clean) if (!isPng(im.data)) errors.push(`${im.name} 은 PNG 이미지여야 합니다`);
+    if (!clean.length) errors.push('캐릭터 그림이 하나 이상 필요합니다');
+    if (errors.length) return { ok: false, errors };
+    const renamed = Object.fromEntries(Object.entries(assign || {}).map(([g, n]) => [g, clean[images.findIndex((im) => im.name === n)]?.name]).filter(([, n]) => n));
+    const { skel, atlasText } = buildSpriteSkeleton({ images: clean.map((im) => ({ name: im.name, ...pngSize(im.data) })), assign: renamed, game });
+    const r = setReplacement(id, assetId, [{ name: 'sprite.skel', data: skel }, { name: 'sprite.atlas', data: Buffer.from(atlasText) }, ...clean]);
+    if (!r.ok) return r;
+    const p = getProject(id);
+    Object.assign(p.replacements[assetId], { fromImages: true, imageAssign: renamed });
+    save(p);
+    return { ...r, replacement: p.replacements[assetId] };
+  }
+
   // Swap one atlas page image (e.g. after editing a part in the parts map); every other setting stays.
   function replacePage(id, assetId, name, png) {
     const p = getProject(id);
@@ -202,5 +221,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages };
 }

@@ -170,3 +170,20 @@ test('replacement remembers it was built from the original', () => {
   s.setReplacement('my_mod', ASSET, files);
   assert.equal(s.getProject('my_mod').replacements[ASSET].basedOnOriginal, false);
 });
+
+test('createFromImages builds a playable replacement from finished pictures', () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  const game = { animations: [{ name: 'idle_loop', duration: 2, events: [] }, { name: 'attack', duration: 1, events: [] }] };
+  const r = s.createFromImages('my_mod', ASSET, [
+    { name: 'girl.png', data: solidPng(40, 80, [255, 0, 255, 255]) },
+    { name: 'girl atk.png', data: solidPng(50, 78, [0, 255, 255, 255]) },
+  ], { attack: 'girl atk.png' }, game);
+  assert.equal(r.ok, true, r.errors?.join());
+  const rep = s.getProject('my_mod').replacements[ASSET];
+  assert.equal(rep.fromImages, true);
+  assert.deepEqual(rep.pages.length, 2);
+  const atlasText = s.readReplacementFile('my_mod', ASSET, rep.atlas).toString();
+  const d = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, rep.skel), atlasText);
+  assert.ok(d.findAnimation('attack') && d.findAnimation('idle_loop'));
+  assert.equal(s.createFromImages('my_mod', ASSET, [{ name: 'x.png', data: Buffer.from('nope') }], {}, game).ok, false);
+});

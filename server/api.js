@@ -9,6 +9,7 @@ import { ctexToBrowserImage } from './ctex.js';
 import { sceneRefs } from './godot.js';
 import { createProjectStore } from './projects.js';
 import { readSkeleton } from './spine-runtimes.js';
+import { generateImages, DEFAULT_ENDPOINT, DEFAULT_MODEL } from './novelai.js';
 import { buildModPck, installMod, uninstallMod, MARKER } from './modbuild.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -16,13 +17,17 @@ const MAX_BODY = 200 * 1024 * 1024;
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export function createApp({ root, webDir, pathOpts } = {}) {
+export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_ENDPOINT } = {}) {
   const configFile = path.join(root, 'config.json');
   const cacheDir = path.join(root, 'cache');
   const store = createProjectStore(path.join(root, 'projects'));
   let gameState = null; // { pckPath, pck, catalog }
 
-  const paths = () => effectivePaths(configFile, pathOpts);
+  // Paths plus AI settings; the NovelAI token itself is never sent back to the browser.
+  const paths = async () => {
+    const cfg = loadConfig(configFile);
+    return { ...(await effectivePaths(configFile, pathOpts)), novelai: { tokenSet: !!cfg.novelaiToken, model: cfg.novelaiModel || DEFAULT_MODEL } };
+  };
 
   async function game() {
     const { pckPath, pckExists } = await paths();
@@ -119,7 +124,7 @@ export function createApp({ root, webDir, pathOpts } = {}) {
       if (!a2 && m === 'PUT') {
         const body = await readJson(req);
         const cfg = loadConfig(configFile);
-        for (const k of ['pckPath', 'modsDir', 'logPath']) if (k in body) cfg[k] = body[k] || undefined;
+        for (const k of ['pckPath', 'modsDir', 'logPath', 'novelaiToken', 'novelaiModel']) if (k in body) cfg[k] = body[k] ? String(body[k]).trim() : undefined;
         saveConfig(configFile, cfg);
         gameState = null;
         return json(res, await paths());
@@ -130,6 +135,17 @@ export function createApp({ root, webDir, pathOpts } = {}) {
         fs.mkdirSync(p.modsDir, { recursive: true });
         return json(res, await paths());
       }
+    }
+    if (a1 === 'ai' && a2 === 'generate' && m === 'POST') {
+      const cfg = loadConfig(configFile);
+      if (!cfg.novelaiToken) throw new HttpError(401, 'NovelAI API 토큰이 설정되지 않았습니다. 설정 화면에서 넣어 주세요.');
+      const b = await readJson(req);
+      const pngs = await generateImages({
+        endpoint: novelaiEndpoint, token: cfg.novelaiToken, model: cfg.novelaiModel || DEFAULT_MODEL,
+        prompt: String(b.prompt || ''), negative: String(b.negative || ''), width: b.width, height: b.height,
+        seed: b.seed, samples: Math.min(4, Math.max(1, b.samples | 0 || 1)), image: b.image || undefined, strength: b.strength,
+      });
+      return json(res, { images: pngs.map((p) => p.toString('base64')) });
     }
     if (a1 === 'log' && m === 'GET') return json(res, { lines: await scanModLog((await paths()).logPath) });
 
@@ -175,6 +191,11 @@ export function createApp({ root, webDir, pathOpts } = {}) {
           return json(res, store.setReplacement(a2, a4, files.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), { basedOnOriginal: !!basedOnOriginal }));
         }
         if (!a5 && m === 'DELETE') return json(res, store.removeReplacement(a2, a4));
+        if (a5 === 'from-images' && m === 'PUT') {
+          const { images, assign } = await readJson(req);
+          if (!Array.isArray(images)) throw new HttpError(400, 'images 배열이 필요합니다');
+          return json(res, store.createFromImages(a2, a4, images.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), assign || {}, await gameInfoOrNull(a4)));
+        }
         if (a5 === 'page' && m === 'PUT') {
           const { name, b64 } = await readJson(req);
           try { return json(res, store.replacePage(a2, a4, String(name), Buffer.from(String(b64), 'base64'))); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }

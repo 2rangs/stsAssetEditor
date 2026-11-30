@@ -173,3 +173,9 @@ section.full { margin-top: 1rem; }
 .part-canvas { display: block; max-width: 220px; max-height: 220px; min-width: 60px; image-rendering: auto; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 12px 12px; border: 1px solid var(--line); }
 .part-actions { display: flex; flex-direction: column; gap: .6rem; min-width: 220px; }
 .drop.small { position: static; padding: .8rem; }
+
+/* Images → character */
+.drop.images-flow { justify-content: flex-start; overflow: auto; z-index: 3; background: var(--panel); }
+.images-flow .thumbs { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
+.images-flow figure { margin: 0; text-align: center; font-size: .75rem; }
+.images-flow img { max-height: 120px; max-width: 120px; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 12px 12px; }

@@ -52,6 +52,25 @@ export async function renderSettings(view) {
         try { await api('POST', '/api/config/create-mods-dir'); toast('모드 폴더를 만들었습니다'); view.replaceChildren(); renderSettings(view); }
         catch (e) { toast(e.message, 'error'); }
       } }, '모드 폴더 만들기') : null),
+    h('h2', {}, 'AI 그림 생성 (NovelAI)'),
+    h('p', { class: 'muted' }, 'NovelAI 계정 설정의 "Persistent API Token"을 넣으면 편집 화면에서 AI로 캐릭터를 다시 그릴 수 있어요. 토큰은 이 컴퓨터의 config.json에만 저장되고 화면에 다시 표시되지 않아요. 생성할 때마다 Anlas가 소모될 수 있어요.'),
+    (() => {
+      const token = h('input', { type: 'password', autocomplete: 'off', placeholder: cfg.novelai?.tokenSet ? '저장됨 — 바꾸려면 새 토큰 입력' : 'pst-로 시작하는 토큰', 'aria-label': 'NovelAI API 토큰' });
+      const model = h('input', { type: 'text', value: cfg.novelai?.model || '', list: 'nai-models', 'aria-label': 'NovelAI 모델' });
+      return h('div', {},
+        h('div', { class: 'paths' },
+          h('label', {}, 'API 토큰'), token, h('span', { class: `state ${cfg.novelai?.tokenSet ? 'okc' : 'warn'}` }, cfg.novelai?.tokenSet ? '✔ 저장됨' : '▲ 없음'),
+          h('label', {}, '모델'), model, h('span'),
+          h('datalist', { id: 'nai-models' }, ['nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated', 'nai-diffusion-4-full', 'nai-diffusion-3'].map((m) => h('option', { value: m })))),
+        h('p', { class: 'controls' },
+          h('button', { onclick: async () => {
+            const body = { novelaiModel: model.value.trim() };
+            if (token.value.trim()) body.novelaiToken = token.value.trim();
+            await api('PUT', '/api/config', body);
+            toast('AI 설정을 저장했습니다'); view.replaceChildren(); renderSettings(view);
+          } }, 'AI 설정 저장'),
+          cfg.novelai?.tokenSet ? h('button', { onclick: async () => { await api('PUT', '/api/config', { novelaiToken: '' }); toast('토큰을 지웠습니다'); view.replaceChildren(); renderSettings(view); } }, '토큰 지우기') : null));
+    })(),
     h('h2', {}, '게임이 모드를 읽었는지 확인'),
     h('p', { class: 'muted' }, '게임을 한 번 실행했다 끈 뒤 누르면, 마지막 실행 로그에서 모드 관련 줄만 보여줍니다.'),
     h('p', {}, h('button', { onclick: async () => {

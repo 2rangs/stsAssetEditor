@@ -163,11 +163,12 @@ export async function renderEditor(view, assetId) {
   }
 
   function dropZone() {
-    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.json,.atlas,.png', hidden: true, onchange: () => upload(input.files) });
+    const input = h('input', { type: 'file', multiple: true, accept: '.skel,.json,.atlas,.png,.jpg,.jpeg,.webp', hidden: true, onchange: () => upload(input.files) });
     const zone = h('div', { class: 'drop' },
       h('strong', {}, 'Spine 파일을 여기에 놓으세요'),
       h('span', {}, '.skel 또는 .json 1개 + .atlas 1개 + atlas가 쓰는 .png 전부'),
       h('span', { class: 'muted' }, 'Spine 4.0·4.1 파일은 4.2로 자동 변환됩니다'),
+      h('span', { class: 'muted' }, '완성된 그림(PNG·JPG)만 놓으면 그림으로 캐릭터를 만들어요'),
       h('button', { onclick: () => input.click() }, '파일 고르기'),
       input);
     zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
@@ -181,8 +182,11 @@ export async function renderEditor(view, assetId) {
       toast('먼저 모드 프로젝트를 만들거나 고르세요', 'error');
       return createProjectFlow();
     }
+    const list = [...fileList];
+    const isSpine = (f) => /\.(skel|json|atlas)$/i.test(f.name);
+    if (list.length && !list.some(isSpine) && list.every((f) => f.type.startsWith('image/'))) return imagesFlow(list);
     try {
-      const files = await filesToPayload([...fileList]);
+      const files = await filesToPayload(list);
       const r = await api('PUT', `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`, { files });
       if (!r.ok) { renderChecks(r.errors); toast('교체본을 저장하지 못했습니다. 아래 오류를 확인하세요.', 'error'); return; }
       await state.loadProject();
@@ -424,6 +428,51 @@ export async function renderEditor(view, assetId) {
       picking ? h('p', { class: 'warn' }, `교체본에서 "${picking.name}"를 붙일 곳을 클릭하세요. (Esc로 취소)`) : null,
       h('table', { class: 'match' }, h('tbody', {}, rows)),
     ].filter(Boolean));
+  }
+
+  // ---- Finished pictures → character (also used by the AI panel)
+  async function toPngPayload(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      return { name: file.name.replace(/\.[^.]+$/, '') + '.png', b64: c.toDataURL('image/png').split(',')[1], url: c.toDataURL('image/png') };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function createCharacterFromImages(images, assign) {
+    const r = await api('PUT', `${repUrl()}/from-images`, { images: images.map(({ name, b64 }) => ({ name, b64 })), assign });
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    await state.loadProject(); renderProjectPicker();
+    toast('그림으로 캐릭터를 만들었어요');
+    await showReplacement();
+  }
+
+  async function imagesFlow(fileList) {
+    const images = [];
+    for (const f of fileList) images.push(await toPngPayload(f));
+    const gameNames = summaries.orig?.animations || [];
+    const bases = images.map((im) => im.name.replace(/\.png$/i, ''));
+    const guess = suggestMapping(gameNames, bases);
+    const sels = {};
+    const rows = gameNames.map((g) => {
+      sels[g] = h('select', { 'aria-label': `${g}에 쓸 그림` },
+        h('option', { value: '' }, `— 기본 그림 (${images[0].name}) —`),
+        images.map((im, i) => h('option', { value: im.name, selected: guess[g] === bases[i] && i > 0 }, im.name)));
+      return h('tr', {}, h('th', { scope: 'row' }, g), h('td', {}, sels[g]));
+    });
+    const panel = h('div', { class: 'drop images-flow' },
+      h('strong', {}, `그림 ${images.length}장으로 캐릭터 만들기`),
+      h('div', { class: 'thumbs' }, images.map((im) => h('figure', {}, h('img', { src: im.url, alt: '' }), h('figcaption', {}, im.name)))),
+      images.length > 1 ? h('table', { class: 'match' }, h('tbody', {}, rows)) : h('p', { class: 'muted' }, '한 장이면 모든 동작에 이 그림을 쓰고, 동작마다 움직임(숨쉬기·돌진·피격·쓰러짐)을 자동으로 붙여요.'),
+      h('p', {}, h('button', { class: 'primary', onclick: async (e) => {
+        e.target.disabled = true;
+        const assign = Object.fromEntries(Object.entries(sels).map(([g, sel]) => [g, sel.value]).filter(([, v]) => v));
+        try { await createCharacterFromImages(images, assign); } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
+      } }, '캐릭터 만들기'), ' ', h('button', { onclick: () => showReplacement() }, '취소')));
+    replSide.querySelector('.drop')?.remove();
+    replSide.append(panel);
   }
 
   async function showReplacement() {
