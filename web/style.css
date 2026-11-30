@@ -190,3 +190,13 @@ section.full { margin-top: 1rem; }
 .ai-row .pair { display: flex; gap: 2px; }
 .ai-thumb { height: 220px; width: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 .aipanel h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
+
+/* Motion drawing */
+.side.drawing canvas { cursor: crosshair; touch-action: none; }
+.side.drawing { outline: 2px solid #4cc9f0; outline-offset: -2px; }
+.draw-hint { position: absolute; left: .8rem; right: .8rem; bottom: .8rem; z-index: 3; background: rgba(28,35,49,.85); padding: .4rem .6rem; border-radius: 6px; font-size: .85rem; }
+.markers svg.path polyline { fill: none; stroke: #4cc9f0; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.side .motions { position: absolute; left: .8rem; bottom: .6rem; z-index: 2; font-size: .8rem; display: flex; gap: .3rem; align-items: center; }
+
+.part-editor .adjust { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
+.part-editor .adj input[type=range] { width: 130px; vertical-align: middle; }

@@ -119,7 +119,7 @@ test('animation map rejects animations the file does not have', { skip: !haveHer
   assert.throws(() => s.setAnimationMap('my_mod', ASSET, { idle_loop: 'nope' }), /nope/);
 });
 
-import { readSkeleton } from '../server/spine-runtimes.js';
+import { readSkeleton, loadRuntime } from '../server/spine-runtimes.js';
 
 test('scale is stored per replacement and applied to served and built skeletons', { skip: !haveHero }, () => {
   const s = createProjectStore(tmp()); s.createProject(meta);
@@ -186,4 +186,18 @@ test('createFromImages builds a playable replacement from finished pictures', ()
   const d = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, rep.skel), atlasText);
   assert.ok(d.findAnimation('attack') && d.findAnimation('idle_loop'));
   assert.equal(s.createFromImages('my_mod', ASSET, [{ name: 'x.png', data: Buffer.from('nope') }], {}, game).ok, false);
+});
+
+test('motion paths are stored per animation and applied to the served skeleton', { skip: !haveHero }, () => {
+  const s = createProjectStore(tmp()); s.createProject(meta);
+  s.setReplacement('my_mod', ASSET, heroFiles('hero-pro.skel'));
+  s.setMotionPath('my_mod', ASSET, 'attack', [[0, 0], [30, 0], [80, -40]]);
+  assert.deepEqual(s.getProject('my_mod').replacements[ASSET].motions.attack, [[0, 0], [30, 0], [80, -40]]);
+  const atlasText = fs.readFileSync(new URL('hero.atlas', heroDir), 'utf8');
+  const S = loadRuntime('4.2');
+  const d = readSkeleton('4.2', s.readReplacementFile('my_mod', ASSET, 'hero-pro.skel'), atlasText);
+  assert.ok(d.findAnimation('attack').timelines.some((t) => t instanceof S.TranslateTimeline && t.boneIndex === 0));
+  s.setMotionPath('my_mod', ASSET, 'attack', null);
+  assert.equal(s.getProject('my_mod').replacements[ASSET].motions.attack, undefined);
+  assert.throws(() => s.setMotionPath('my_mod', ASSET, 'attack', [[0, 'x']]), /좌표/);
 });

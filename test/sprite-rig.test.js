@@ -47,3 +47,37 @@ test('a single image is used for every motion', () => {
 test('rejects no images', () => {
   assert.throws(() => buildSpriteSkeleton({ images: [], assign: {}, game: GAME }), /그림/);
 });
+
+import { transformSkeleton } from '../server/spine-convert.js';
+
+test('a drawn motion path replaces the body movement of that animation', () => {
+  const S = loadRuntime('4.2');
+  const { skel, atlasText } = buildSpriteSkeleton({ images: [images[0]], assign: {}, game: GAME });
+  const path = [[0, 0], [20, -10], [60, -80]]; // forward and down: a slam
+  const out = transformSkeleton(skel, atlasText, { motions: { attack: path }, scale: 2 });
+  const d = readSkeleton('4.2', out, atlasText);
+  const atk = d.findAnimation('attack');
+  const body = d.findBone('body').index;
+  const tr = atk.timelines.filter((t) => t instanceof S.TranslateTimeline && t.boneIndex === body);
+  assert.equal(tr.length, 1, 'one translate timeline for the body');
+  const f = tr[0].frames, n = tr[0].getFrameCount();
+  // reaches the end of the path (scaled ×2) and returns home at the end of the animation
+  const xs = Array.from({ length: n }, (_, i) => f[i * 3 + 1]), ys = Array.from({ length: n }, (_, i) => f[i * 3 + 2]);
+  assert.ok(xs.some((x) => Math.abs(x - 120) < 1e-3) && ys.some((y) => Math.abs(y + 160) < 1e-3));
+  assert.equal(xs[n - 1], 0); assert.equal(ys[n - 1], 0);
+  assert.ok(Math.abs(f[(n - 1) * 3] - atk.duration) < 1e-4, 'ends at the animation end');
+  const rot = atk.timelines.find((t) => t instanceof S.RotateTimeline && t.boneIndex === body);
+  const angles = Array.from({ length: rot.getFrameCount() }, (_, i) => rot.frames[i * 2 + 1]);
+  assert.ok(Math.min(...angles) < -5, 'leans forward while moving down');
+  // other animations untouched
+  assert.ok(d.findAnimation('idle_loop').timelines.some((t) => t instanceof S.ScaleTimeline));
+});
+
+test('on a rigged character the root bone follows the path', () => {
+  const S = loadRuntime('4.2');
+  const { skel, atlasText } = buildSpriteSkeleton({ images: [images[0]], assign: {}, game: GAME });
+  // pretend it is a rig: no bone called body → root
+  const out = transformSkeleton(skel, atlasText, { motions: { hurt: [[0, 0], [-30, 0]] }, motionBone: 'root' });
+  const d = readSkeleton('4.2', out, atlasText);
+  assert.ok(d.findAnimation('hurt').timelines.some((t) => t instanceof S.TranslateTimeline && t.boneIndex === 0));
+});

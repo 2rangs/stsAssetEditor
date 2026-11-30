@@ -44,7 +44,10 @@ export function listAnimations(skel42, atlasText) {
 //  effects: { slots: { name: { bone, x, y } }, bones: { name: { bone, x, y } } } — attach points the game's
 //         scenes look up by name (SpineSlotNode / SpineBoneNode). Each becomes a bone under `bone` at the local
 //         offset (x, y in unscaled units); slots get an empty slot on such a helper bone.
-export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null, effects = null } = {}) {
+//  motions: { animationName: [[x, y], ...] } — a drawn path (unscaled units, relative to the start) the body
+//         follows: along the path in the first half, hold, then back home; leaning with the direction.
+//         Applied to the bone named "body" (picture characters) or the root bone (rigs), or `motionBone`.
+export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game = null, effects = null, motions = null, motionBone = null } = {}) {
   const S = loadRuntime('4.2');
   const data = readSkeleton('4.2', skel42, atlasText, scale);
   if (effects) addEffectPoints(S, data, effects, scale);
@@ -81,7 +84,34 @@ export function transformSkeleton(skel42, atlasText, { map = {}, scale = 1, game
     return new S.Animation(target, [...src.timelines.filter((t) => !(t instanceof S.EventTimeline)), et], src.duration);
   });
   data.animations = [...data.animations.filter((a) => !targets.includes(a.name)), ...copies];
+  for (const [name, pts] of Object.entries(motions || {})) applyMotion(S, data, name, pts, scale, motionBone);
   return new Writer42(S, data).write();
+}
+
+function applyMotion(S, data, animName, points, scale, boneName) {
+  const anim = data.findAnimation(animName);
+  if (!anim || !Array.isArray(points) || points.length < 2) return;
+  // Picture characters move their "body" bone; rigs move the whole skeleton via the root bone.
+  const bone = boneName === 'root' ? data.bones[0] : data.findBone(boneName || (data.bones.length === 2 && data.findBone('body') ? 'body' : data.bones[0].name));
+  if (!bone) return;
+  const pts = points.slice(0, 32).map(([x, y]) => [(Number(x) || 0) * scale, (Number(y) || 0) * scale]);
+  const d = anim.duration || 1, n = pts.length;
+  const lean = (i) => {
+    const [ax, ay] = pts[Math.max(0, i - 1)], [bx, by] = pts[Math.max(1, i)];
+    const deg = (Math.atan2(by - ay, Math.abs(bx - ax) + 1e-6) * 180) / Math.PI;
+    return Math.max(-30, Math.min(30, deg * 0.35));
+  };
+  const keys = [
+    ...pts.map((p, i) => ({ t: (0.5 * d * i) / (n - 1), p, r: lean(i) })),
+    { t: 0.62 * d, p: pts[n - 1], r: lean(n - 1) },
+    { t: d, p: [0, 0], r: 0 },
+  ];
+  const moves = (t) => t.boneIndex === bone.index && (t instanceof S.TranslateTimeline || t instanceof S.TranslateXTimeline || t instanceof S.TranslateYTimeline || t instanceof S.RotateTimeline);
+  const tr = new S.TranslateTimeline(keys.length, 0, bone.index);
+  const rot = new S.RotateTimeline(keys.length, 0, bone.index);
+  keys.forEach((k, i) => { tr.setFrame(i, k.t, k.p[0], k.p[1]); rot.setFrame(i, k.t, k.r); });
+  anim.timelines = [...anim.timelines.filter((t) => !moves(t)), tr, rot];
+  if (typeof anim.setTimelines === 'function') anim.setTimelines(anim.timelines);
 }
 
 export const EFFECT_BONE_PREFIX = 'fx_';

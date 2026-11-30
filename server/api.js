@@ -198,6 +198,10 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
           if (!Array.isArray(images)) throw new HttpError(400, 'images 배열이 필요합니다');
           return json(res, store.createFromImages(a2, a4, images.map((f) => ({ name: String(f.name), data: Buffer.from(String(f.b64), 'base64') })), assign || {}, await gameInfoOrNull(a4)));
         }
+        if (a5 === 'motion' && m === 'PUT') {
+          const { animation, points } = await readJson(req);
+          try { return json(res, { motions: store.setMotionPath(a2, a4, String(animation), points) }); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }
+        }
         if (a5 === 'page' && m === 'PUT') {
           const { name, b64 } = await readJson(req);
           try { return json(res, store.replacePage(a2, a4, String(name), Buffer.from(String(b64), 'base64'))); } catch (e) { throw e.status ? e : new HttpError(400, e.message); }

@@ -357,6 +357,13 @@ export async function renderEditor(view, assetId) {
         const { left, top } = screenOf(p, b.worldX, b.worldY);
         dots.push(h('span', { class: 'dot', style: `left:${left}px;top:${top}px;--c:${colorOf(i)}`, title: e.name }, h('em', {}, e.name)));
       });
+      if (k === 'repl' && drawing?.screen.length > 1) {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svgEl = document.createElementNS(NS, 'svg'); svgEl.setAttribute('class', 'outline path');
+        const line = document.createElementNS(NS, 'polyline');
+        line.setAttribute('points', drawing.screen.map(([x, y]) => `${x},${y}`).join(' '));
+        svgEl.append(line); dots.push(svgEl);
+      }
       if (p && hover?.side === k) {
         const shapes = regionOutlines(p, hover.name, (x, y) => screenOf(p, x, y));
         if (shapes.length) {
@@ -451,6 +458,68 @@ export async function renderEditor(view, assetId) {
     ].filter(Boolean));
   }
 
+  // ---- Draw a motion path (e.g. a downward slam) for the selected animation on the replacement
+  let drawing = null; // { anim, pts: [[x, y] world], screen: [[left, top]] }
+  const drawHint = h('div', { class: 'draw-hint', hidden: true });
+
+  function startDrawing() {
+    if (!players.repl) return;
+    const anim = animSel.value;
+    drawing = { anim, pts: [], screen: [] };
+    replSide.classList.add('drawing');
+    for (const p of Object.values(players)) p?.pause();
+    drawHint.hidden = false;
+    drawHint.textContent = `"${anim}" 동작의 궤적을 교체본 위에 드래그해서 그리세요. 그린 길을 따라 나아갔다 돌아와요. (Esc 취소)`;
+  }
+  function stopDrawing() {
+    drawing = null;
+    replSide.classList.remove('drawing');
+    drawHint.hidden = true;
+    for (const p of Object.values(players)) if (p && playing) p.play();
+  }
+  function worldAt(ev) {
+    const p = players.repl, c = p.canvas, r = c.getBoundingClientRect();
+    const w = p.sceneRenderer.camera.screenToWorld(new spine.Vector3(ev.clientX - r.left, ev.clientY - r.top, 0), c.clientWidth, c.clientHeight);
+    return { world: [w.x, w.y], screen: [ev.clientX - r.left, ev.clientY - r.top] };
+  }
+  replSide.addEventListener('pointerdown', (ev) => {
+    if (!drawing || ev.target.tagName !== 'CANVAS') return;
+    ev.preventDefault();
+    ev.target.setPointerCapture(ev.pointerId);
+    const a = worldAt(ev); drawing.pts = [a.world]; drawing.screen = [a.screen]; drawing.down = true;
+  });
+  replSide.addEventListener('pointermove', (ev) => {
+    if (!drawing?.down) return;
+    const a = worldAt(ev); drawing.pts.push(a.world); drawing.screen.push(a.screen);
+  });
+  replSide.addEventListener('pointerup', async () => {
+    if (!drawing?.down) return;
+    const { anim, pts } = drawing;
+    stopDrawing();
+    if (pts.length < 2) return;
+    // Relative to the start, in the file's own units; thin to ≤ 24 evenly spaced points.
+    const rep = state.project.replacements[asset.id];
+    const k = rep.scale ?? 1;
+    const step = Math.max(1, Math.floor(pts.length / 24));
+    const rel = pts.filter((_, i) => i % step === 0 || i === pts.length - 1).map(([x, y]) => [(x - pts[0][0]) / k, (y - pts[0][1]) / k]);
+    try {
+      await api('PUT', `${repUrl()}/motion`, { animation: anim, points: rel });
+      toast(`"${anim}" 동작을 그린 궤적으로 바꿨어요`);
+      await state.loadProject(); await showReplacement();
+      animSel.value = anim; setAnimation(anim);
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && drawing) stopDrawing(); });
+
+  function motionList(rep) {
+    const names = Object.keys(rep?.motions || {});
+    if (!names.length) return null;
+    return h('div', { class: 'motions' }, '그린 동작: ', names.map((n) => h('span', { class: 'chip' }, n, h('button', { class: 'link', 'aria-label': `${n} 궤적 지우기`, onclick: async () => {
+      await api('PUT', `${repUrl()}/motion`, { animation: n, points: null });
+      await state.loadProject(); await showReplacement();
+    } }, ' ✕'))));
+  }
+
   // ---- Finished pictures → character (also used by the AI panel)
   async function toPngPayload(file) {
     const url = URL.createObjectURL(file);
@@ -508,13 +577,14 @@ export async function renderEditor(view, assetId) {
       return;
     }
     const tools = h('div', { class: 'tools' },
+      h('button', { title: '선택한 동작의 궤적을 마우스로 그려요', onclick: () => (drawing ? stopDrawing() : startDrawing()) }, '동작 그리기'),
       h('button', { onclick: () => { replSide.querySelector('.drop') ? null : replSide.append(dropZone()); } }, '다시 올리기'),
       h('button', { onclick: async () => {
         if (!confirm('이 에셋의 교체본을 프로젝트에서 뺄까요? 올린 파일도 지워집니다.')) return;
         await api('DELETE', `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}`);
         await state.loadProject(); renderProjectPicker(); showReplacement();
       } }, '교체 해제'));
-    replSide.replaceChildren(head, tools, scaleControls(rep), replEl, markerLayers.repl, replMissing);
+    replSide.replaceChildren(...[head, tools, scaleControls(rep), replEl, markerLayers.repl, replMissing, drawHint, motionList(rep)].filter(Boolean));
     // A fresh path segment each time: the Spine player caches textures by URL, and atlas pages resolve relative to the atlas.
     const rbase = `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}/v/${Date.now()}/`;
     try {

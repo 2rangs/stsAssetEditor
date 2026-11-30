@@ -83,14 +83,36 @@ export function createPartsMap({ sides, animations, onHover, onPickAnimation, on
     const pageImg = await loadImage(`${cfg.pageUrl(page.name)}?v=${version}`);
     const original = cropRegion(pageImg, region);
     let newImg = null, mode = 'contain';
+    // Quick edits that work on the new picture, or on the current part when no picture is given.
+    const adj = { hue: 0, sat: 100, bri: 100, flip: false };
+    const edited = () => adj.hue !== 0 || adj.sat !== 100 || adj.bri !== 100 || adj.flip;
+    const adjust = (src) => {
+      if (!edited()) return src;
+      const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+      const g = c.getContext('2d');
+      g.filter = `hue-rotate(${adj.hue}deg) saturate(${adj.sat}%) brightness(${adj.bri}%)`;
+      if (adj.flip) { g.translate(c.width, 0); g.scale(-1, 1); }
+      g.drawImage(src, 0, 0);
+      return c;
+    };
+    const finalPart = () => adjust(newImg ? fittedPart(newImg, region, mode, fitRect) : copyCanvas(original));
     const preview = h('div', { class: 'part-preview' });
     const showPreview = () => {
       // A DOM node can live in one place only: the "before" canvas stays put, the preview gets a copy.
-      const c = newImg ? fittedPart(newImg, region, mode, fitRect) : copyCanvas(original);
+      const c = finalPart();
       c.className = 'part-canvas';
       preview.replaceChildren(c);
-      applyBtn.disabled = !newImg;
+      applyBtn.disabled = !newImg && !edited();
     };
+    const slider = (label, key, min, max, unit) => {
+      const out = h('output', {}, `${adj[key]}${unit}`);
+      const input = h('input', { type: 'range', min, max, step: 1, value: adj[key], 'aria-label': label });
+      input.addEventListener('input', () => { adj[key] = Number(input.value); out.textContent = `${adj[key]}${unit}`; showPreview(); });
+      return h('label', { class: 'adj' }, `${label} `, input, ' ', out);
+    };
+    const edits = h('div', { class: 'adjust' },
+      slider('색조', 'hue', -180, 180, '°'), slider('채도', 'sat', 0, 200, '%'), slider('밝기', 'bri', 0, 200, '%'),
+      h('label', { class: 'adj' }, h('input', { type: 'checkbox', onchange: (e) => { adj.flip = e.target.checked; showPreview(); } }), ' 좌우 뒤집기'));
     const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => take(file.files[0]) });
     async function take(f) {
       if (!f) return;
@@ -109,7 +131,7 @@ export function createPartsMap({ sides, animations, onHover, onPickAnimation, on
     const applyBtn = h('button', { class: 'primary', onclick: async () => {
       busy(true);
       try {
-        const composed = composePage(pageImg, region, fittedPart(newImg, region, mode, fitRect));
+        const composed = composePage(pageImg, region, finalPart());
         await onApplyPage(s, page.name, canvasToBase64Png(composed), { region: region.name });
         version++; close();
       } catch (e) { alert(e.message); busy(false); }
@@ -133,7 +155,7 @@ export function createPartsMap({ sides, animations, onHover, onPickAnimation, on
       h('div', { class: 'part-body' },
         h('figure', {}, h('figcaption', {}, '지금 조각'), original),
         h('figure', {}, h('figcaption', {}, '바뀔 모습'), preview),
-        h('div', { class: 'part-actions' }, drop, modes, h('p', {}, applyBtn, ' ', revertBtn))));
+        h('div', { class: 'part-actions' }, drop, modes, edits, h('p', {}, applyBtn, ' ', revertBtn))));
     showPreview();
     editorBox.hidden = false;
     editorBox.scrollIntoView({ block: 'nearest' });

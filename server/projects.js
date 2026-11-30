@@ -114,8 +114,9 @@ export function createProjectStore(dir) {
     const map = rep.animationMap || {};
     const scale = rep.scale ?? 1;
     const effects = rep.effects || null;
-    return Object.keys(map).length || scale !== 1 || game || effects
-      ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game, effects }) : skel;
+    const motions = rep.motions && Object.keys(rep.motions).length ? rep.motions : null;
+    return Object.keys(map).length || scale !== 1 || game || effects || motions
+      ? transformSkeleton(skel, atlasOf(id, assetId), { map, scale, game, effects, motions, motionBone: rep.fromImages ? 'body' : 'root' }) : skel;
   }
 
   function readReplacementFile(id, assetId, name, game = null) {
@@ -198,6 +199,22 @@ export function createProjectStore(dir) {
     return rep;
   }
 
+  // points: [[x, y], ...] in the file's own (unscaled) units relative to the start, or null to remove.
+  function setMotionPath(id, assetId, animation, points) {
+    const p = getProject(id);
+    const rep = p.replacements[assetId];
+    if (!rep) throw Object.assign(new Error(`교체본 없음: ${assetId}`), { status: 404 });
+    rep.motions = { ...(rep.motions || {}) };
+    if (!points) delete rep.motions[animation];
+    else {
+      const clean = points.slice(0, 32).map(([x, y]) => [Number(x), Number(y)]);
+      if (clean.length < 2 || clean.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) throw new Error('궤적 좌표가 올바르지 않습니다');
+      rep.motions[animation] = clean;
+    }
+    save(p);
+    return rep.motions;
+  }
+
   const SCALE_MIN = 0.01, SCALE_MAX = 100;
   function setScale(id, assetId, scale) {
     const p = getProject(id);
@@ -221,5 +238,5 @@ export function createProjectStore(dir) {
     };
   }
 
-  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages };
+  return { getProject, listProjects, createProject, updateProject, setReplacement, removeReplacement, readReplacementFile, loadReplacement, getReplacementAnimations, setAnimationMap, setScale, setEffectPoints, replacePage, createFromImages, setMotionPath };
 }
