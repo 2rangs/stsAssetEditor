@@ -1,0 +1,5 @@
+config.json
+projects/
+cache/
+node_modules/
+.superpowers/
