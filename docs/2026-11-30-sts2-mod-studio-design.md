@@ -43,8 +43,8 @@
 - Node v18.20.5 설치됨.
 
 ### 확인 안 된 가정 (마일스톤 1에서 실험으로 확정)
-- A1. 로컬 모드 폴더 = `SlayTheSpire2.app/Contents/MacOS/mods/<mod>/` (DLL 문자열상 "local mods directory", 상대경로 `mods`. 실행 파일 기준으로 추정).
-- A2. pck 파일명 = `<id>.pck` (manifest 옆).
+- A1. ✅ 확인됨(2026-11-30 게임 로그): 로컬 모드 폴더 = `SlayTheSpire2.app/Contents/MacOS/mods/<mod>/` (실행 파일 폴더 기준 `mods`). 다른 후보(Resources/mods 등)는 탐색하지 않음. Windows는 같은 규칙으로 `<설치폴더>/mods` 추정 (DLL 문자열상 "local mods directory", 상대경로 `mods`. 실행 파일 기준으로 추정).
+- A2. ✅ 확인됨: pck 파일명 = `<id>.pck` (manifest 옆), `Loading Godot PCK` 후 오류 없음.
 - A3. 모드 pck에 원본과 **같은 경로**(`.godot/imported/<원본 이름>-<md5>.spskel` 등)로 파일을 넣으면 원본을 덮어쓴다(Godot `load_resource_pack` 기본 replace_files=true).
 - A4. ctex를 `data_format=PNG(1)`로 만들어도 Godot가 읽는다(WebP 인코더 의존성을 피하려고).
 
