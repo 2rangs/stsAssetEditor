@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openPck, readPckFile } from '../server/pck.js';
 import { buildCatalog, resolveImported, readAtlasText } from '../server/catalog.js';
-import { buildModPck, buildPageFiles, installMod, uninstallMod } from '../server/modbuild.js';
+import { buildModPck, installMod, uninstallMod } from '../server/modbuild.js';
 import { ctexToPng } from '../server/ctex.js';
 import { solidPng, pngSize } from '../server/png.js';
 
@@ -33,18 +33,16 @@ async function ironclad() {
 
 async function build(variant) {
   const { pck, asset } = await ironclad();
-  let items;
+  // a: original skeleton with page 1 painted magenta; b: original skeleton and pages unchanged.
+  const skel = await readPckFile(pck, await resolveImported(pck, asset.skelPath));
+  const atlasText = await readAtlasText(pck, asset.atlasPath);
+  const pages = [];
+  for (const p of asset.pages) pages.push(await ctexToPng(await readPckFile(pck, await resolveImported(pck, p)), cacheDir));
   if (variant === 'a') {
-    const orig = await ctexToPng(await readPckFile(pck, await resolveImported(pck, asset.pages[0])), cacheDir);
-    const { width, height } = pngSize(orig);
-    items = [{ files: await buildPageFiles(pck, asset, [solidPng(width, height, [255, 0, 255, 255])]) }];
-  } else {
-    const skel = await readPckFile(pck, await resolveImported(pck, asset.skelPath));
-    const atlasText = await readAtlasText(pck, asset.atlasPath);
-    const pages = [];
-    for (const p of asset.pages) pages.push(await ctexToPng(await readPckFile(pck, await resolveImported(pck, p)), cacheDir));
-    items = [{ asset, repl: { skel, atlasText, pages } }];
+    const { width, height } = pngSize(pages[0]);
+    pages[0] = solidPng(width, height, [255, 0, 255, 255]);
   }
+  const items = [{ asset, repl: { skel, atlasText, pages } }];
   for (const [where, modsDir] of Object.entries(CANDIDATES)) {
     const id = `sts2studio_smoke_${variant}_${where}`;
     const out = path.join(root, 'cache/smoke', id);

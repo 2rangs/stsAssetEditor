@@ -18,7 +18,7 @@ async function start(pathOpts) {
   servers.push(server);
   const base = `http://127.0.0.1:${server.address().port}`;
   const j = async (method, url, body) => {
-    const res = await fetch(base + url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    const res = await fetch(base + url, { method, headers: method === 'GET' ? {} : { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
     return { status: res.status, body: res.headers.get('content-type')?.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') };
   };
   return { base, j, dir };
@@ -100,7 +100,7 @@ test('build, install, status, uninstall over HTTP', { skip: !real }, async () =>
 
   const b = await j('POST', '/api/projects/m2/build');
   assert.equal(b.status, 200, JSON.stringify(b.body));
-  assert.equal(b.body.fileCount, 3);
+  assert.equal(b.body.fileCount, 7); // tres + skel(import,spskel) + atlas(import,spatlas) + 1 page(import,ctex)
   assert.equal((await j('GET', '/api/projects/m2/status')).body.installed, false);
 
   const inst = await j('POST', '/api/projects/m2/install');
@@ -120,4 +120,31 @@ test('install without modsDir configured gives 409', async () => {
   const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
   await j('POST', '/api/projects', { id: 'm3' });
   assert.equal((await j('POST', '/api/projects/m3/install')).status, 409);
+});
+
+import http from 'node:http';
+function raw(base, method, p, headers, body) {
+  const u = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: u.hostname, port: u.port, method, path: p, headers }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+test('rejects foreign Host (DNS rebinding)', async () => {
+  const { base } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  assert.equal(await raw(base, 'GET', '/api/config', { host: 'evil.example:5177' }), 403);
+  assert.equal(await raw(base, 'GET', '/api/config', { host: `localhost:${new URL(base).port}` }), 200);
+});
+
+test('rejects cross-origin and non-JSON mutations (CSRF)', async () => {
+  const { base } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  const host = new URL(base).host;
+  const body = JSON.stringify({ id: 'x1' });
+  assert.equal(await raw(base, 'POST', '/api/projects', { host, origin: 'https://evil.example', 'content-type': 'application/json' }, body), 403);
+  assert.equal(await raw(base, 'POST', '/api/projects', { host, 'content-type': 'text/plain' }, body), 415);
+  assert.equal(await raw(base, 'POST', '/api/projects/x1/uninstall', { host, 'content-type': 'text/plain' }), 415);
+  assert.equal(await raw(base, 'POST', '/api/projects', { host, origin: base, 'content-type': 'application/json' }, body), 200);
 });

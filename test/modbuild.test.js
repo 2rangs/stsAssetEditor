@@ -5,56 +5,88 @@ import os from 'node:os';
 import path from 'node:path';
 import { openPck, readPckFile } from '../server/pck.js';
 import { buildCatalog, resolveImported } from '../server/catalog.js';
-import { parseSpatlas, atlasPages, parseImport } from '../server/godot.js';
+import { parseSpatlas, atlasPages, parseImport, parseTresExtResources } from '../server/godot.js';
 import { parseCtex } from '../server/ctex.js';
 import { solidPng } from '../server/png.js';
-import { buildReplacementFiles, buildModPck, makeManifest, installMod, uninstallMod, MARKER } from '../server/modbuild.js';
+import { buildReplacementFiles, buildModPck, makeManifest, installMod, uninstallMod, MARKER, MOD_SUFFIX } from '../server/modbuild.js';
 
 const real = process.env.STS2_PCK;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mod-'));
 let ctx;
-async function iron() {
+async function game() {
   if (ctx) return ctx;
   const pck = await openPck(real);
   const cat = await buildCatalog(pck, tmp());
-  const asset = cat.find((a) => a.id === 'animations/characters/ironclad/ironclad_skel_data.tres');
-  const skel = await readPckFile(pck, await resolveImported(pck, asset.skelPath));
-  const atlasText = parseSpatlas(await readPckFile(pck, await resolveImported(pck, asset.atlasPath))).atlas_data;
-  ctx = { pck, asset, skel, atlasText };
+  const byId = (id) => cat.find((a) => a.id === id);
+  const iron = byId('animations/characters/ironclad/ironclad_skel_data.tres');
+  const skel = await readPckFile(pck, await resolveImported(pck, iron.skelPath));
+  ctx = { pck, cat, byId, iron, skel };
   return ctx;
 }
 const pages = (n) => Array.from({ length: n }, (_, i) => solidPng(4 + i, 4, [255, 0, 255, 255]));
 const newAtlas = (n) => Array.from({ length: n }, (_, i) => `p${i}.png\nsize:4,4\nfilter:Linear,Linear\nr${i}\nbounds:0,0,4,4\n`).join('\n');
+const byPath = (files) => new Map(files.map((f) => [f.path, f]));
 
-test('same page count', { skip: !real }, async () => {
-  const { pck, asset, skel } = await iron();
-  const files = await buildReplacementFiles(pck, asset, { skel, atlasText: newAtlas(4), pages: pages(4) });
-  assert.equal(files.length, 2 + 4);
-  assert.ok(files.every((f) => f.path.startsWith('.godot/imported/')));
-  const atlasOut = files.find((f) => f.path.endsWith('.spatlas'));
-  assert.equal(atlasOut.path, await resolveImported(pck, asset.atlasPath));
-  assert.deepEqual(atlasPages(parseSpatlas(atlasOut.data).atlas_data), ['ironclad.png', 'ironclad_2.png', 'ironclad_3.png', 'ironclad_4.png']);
-  const p1 = files.find((f) => f.path.includes('/ironclad_2.png-'));
-  assert.equal(parseCtex(p1.data).dataFormat, 1);
-  assert.equal(parseCtex(p1.data).origWidth, 5);
+test('replacement goes to asset-private paths and repoints only the skel_data', { skip: !real }, async () => {
+  const { pck, iron, skel } = await game();
+  const files = byPath(await buildReplacementFiles(pck, iron, { skel, atlasText: newAtlas(4), pages: pages(4) }));
+
+  // No original game file is overwritten except the asset's own _skel_data.tres.
+  const overwritten = [...files.keys()].filter((p) => pck.entries.has(p));
+  assert.deepEqual(overwritten, [iron.id]);
+
+  const base = `animations/characters/ironclad/ironclad${MOD_SUFFIX}`;
+  const ext = parseTresExtResources(files.get(iron.id).data.toString());
+  assert.deepEqual(ext.map((e) => e.path).sort(), [`${base}.atlas`, `${base}.skel`]);
+  assert.doesNotMatch(files.get(iron.id).data.toString(), /^\[ext_resource [^\]]*uid=[^\]]*__sts2ms/m);
+  assert.match(files.get(iron.id).data.toString(), /animation_mixes/);
+
+  const skelRemap = parseImport(files.get(`${base}.skel.import`).data.toString());
+  assert.equal(skelRemap.importer, 'spine.skel');
+  assert.deepEqual(files.get(skelRemap.remapPath).data, skel);
+
+  const atlasRemap = parseImport(files.get(`${base}.atlas.import`).data.toString());
+  const spatlas = parseSpatlas(files.get(atlasRemap.remapPath).data);
+  assert.equal(spatlas.source_path, `res://${base}.atlas`);
+  assert.deepEqual(atlasPages(spatlas.atlas_data), [`ironclad${MOD_SUFFIX}.png`, `ironclad${MOD_SUFFIX}_2.png`, `ironclad${MOD_SUFFIX}_3.png`, `ironclad${MOD_SUFFIX}_4.png`]);
+
+  for (const pg of atlasPages(spatlas.atlas_data)) {
+    const imp = parseImport(files.get(`animations/characters/ironclad/${pg}.import`).data.toString());
+    assert.equal(imp.importer, 'texture');
+    assert.equal(parseCtex(files.get(imp.remapPath).data).dataFormat, 1);
+  }
+  assert.equal(files.size, 1 + 2 * 2 + 4 * 2);
 });
 
-test('extra and fewer pages', { skip: !real }, async () => {
-  const { pck, asset, skel } = await iron();
-  const five = await buildReplacementFiles(pck, asset, { skel, atlasText: newAtlas(5), pages: pages(5) });
-  const imp = five.find((f) => f.path === 'animations/characters/ironclad/ironclad_5.png.import');
-  assert.ok(imp);
-  const remap = parseImport(imp.data.toString()).remapPath;
-  assert.match(remap, /^\.godot\/imported\/ironclad_5\.png-[0-9a-f]{32}\.ctex$/);
-  assert.ok(five.some((f) => f.path === remap));
-  assert.doesNotMatch(imp.data.toString(), /^uid=/m);
-  const two = await buildReplacementFiles(pck, asset, { skel, atlasText: newAtlas(2), pages: pages(2) });
-  assert.equal(two.filter((f) => f.path.endsWith('.ctex')).length, 2);
+test('replacing combat ironclad leaves merchant ironclad files untouched', { skip: !real }, async () => {
+  const { pck, byId, iron, skel } = await game();
+  const merchant = byId('animations/merchant/ironclad/ironclad_merchant_skel_data.tres');
+  assert.equal(merchant.skelPath, iron.skelPath); // they share the skeleton in the game
+  const files = byPath(await buildReplacementFiles(pck, iron, { skel, atlasText: newAtlas(1), pages: pages(1) }));
+  const protectedPaths = [merchant.id, `${merchant.skelPath}.import`, await resolveImported(pck, merchant.skelPath), await resolveImported(pck, merchant.atlasPath)];
+  for (const p of protectedPaths) assert.ok(!files.has(p), p);
+});
+
+test('character_select extra pages get a remap path', { skip: !real }, async () => {
+  const { pck, byId, skel } = await game();
+  const cs = byId('animations/character_select/ironclad/characterselect_ironclad_skel_data.tres');
+  const files = await buildReplacementFiles(pck, cs, { skel, atlasText: newAtlas(3), pages: pages(3) });
+  const imports = files.filter((f) => f.path.endsWith('.png.import'));
+  assert.equal(imports.length, 3);
+  for (const f of imports) assert.match(parseImport(f.data.toString()).remapPath, /^\.godot\/imported\/.+\.ctex$/);
+});
+
+test('extra page names never collide with existing game files', { skip: !real }, async () => {
+  const { pck, byId, skel } = await game();
+  const owl = byId('animations/monsters/owl_magistrate/owl_magistrate_skel_data.tres');
+  assert.ok(pck.entries.has('animations/monsters/owl_magistrate/owl_magistrate_2.png.import'));
+  const files = await buildReplacementFiles(pck, owl, { skel, atlasText: newAtlas(2), pages: pages(2) });
+  for (const f of files) if (f.path !== owl.id) assert.ok(!pck.entries.has(f.path), f.path);
 });
 
 test('page count must match atlas', { skip: !real }, async () => {
-  const { pck, asset, skel } = await iron();
-  await assert.rejects(buildReplacementFiles(pck, asset, { skel, atlasText: newAtlas(3), pages: pages(2) }), /페이지/);
+  const { pck, iron, skel } = await game();
+  await assert.rejects(buildReplacementFiles(pck, iron, { skel, atlasText: newAtlas(3), pages: pages(2) }), /페이지/);
 });
 
 test('manifest shape', () => {
@@ -65,14 +97,12 @@ test('manifest shape', () => {
 });
 
 test('build, install, uninstall', { skip: !real }, async () => {
-  const { pck, asset, skel } = await iron();
+  const { pck, iron, skel } = await game();
   const out = tmp(), mods = tmp();
   const r = await buildModPck(pck, { id: 'tmod', name: 'T', author: 'a', version: '0.0.1', description: '' },
-    [{ asset, repl: { skel, atlasText: newAtlas(4), pages: pages(4) } }], out);
-  assert.equal(r.fileCount, 6);
-  assert.ok(fs.existsSync(path.join(out, 'tmod.pck')));
-  const back = await openPck(r.pckPath);
-  assert.equal(back.entries.size, 6);
+    [{ asset: iron, repl: { skel, atlasText: newAtlas(4), pages: pages(4) } }], out);
+  assert.equal(r.fileCount, 13);
+  assert.equal((await openPck(r.pckPath)).entries.size, 13);
   await installMod(out, mods, 'tmod');
   for (const f of ['manifest.json', 'tmod.pck', MARKER]) assert.ok(fs.existsSync(path.join(mods, 'tmod', f)), f);
   await uninstallMod(mods, 'tmod');

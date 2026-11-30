@@ -165,6 +165,7 @@ export function createApp({ root, webDir, pathOpts } = {}) {
 
   return http.createServer(async (req, res) => {
     try {
+      checkRequestOrigin(req);
       const url = new URL(req.url, 'http://x');
       const parts = url.pathname.split('/').map((s) => decodeURIComponent(s));
       await route(req, res, parts);
@@ -175,6 +176,18 @@ export function createApp({ root, webDir, pathOpts } = {}) {
       else res.end();
     }
   });
+}
+
+// Only this machine's own pages may talk to the server: blocks DNS rebinding (Host) and CSRF (Origin, JSON-only mutations).
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+function checkRequestOrigin(req) {
+  const host = req.headers.host || '';
+  if (!LOCAL_HOST.test(host)) throw new HttpError(403, '이 서버는 이 컴퓨터의 브라우저에서만 쓸 수 있습니다');
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${host}`) throw new HttpError(403, '다른 사이트에서 온 요청은 받지 않습니다');
+  if (req.method !== 'GET' && req.url.startsWith('/api/') && !/^application\/json\b/.test(req.headers['content-type'] || '')) {
+    throw new HttpError(415, '요청 형식은 application/json 이어야 합니다');
+  }
 }
 
 function send(res, status, data, type, headers = {}) {

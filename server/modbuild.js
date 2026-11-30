@@ -17,38 +17,32 @@ export function assertModId(id) {
 
 const md5 = (s) => crypto.createHash('md5').update(s).digest('hex');
 
-// Target page names for a replacement with `count` pages: original names first, then <atlasBase>_<n>.png.
-export function targetPageNames(asset, count) {
-  const base = path.posix.basename(asset.atlasPath, '.atlas');
-  return Array.from({ length: count }, (_, i) =>
-    i < asset.pages.length ? path.posix.basename(asset.pages[i]) : `${base}_${i + 1}.png`);
+// Replacements are written to asset-private res paths, and only the asset's own *_skel_data.tres is
+// overridden to point at them. Original skeletons/atlases/pages are never overwritten, because the game
+// shares them between assets (e.g. combat and merchant Ironclad use the same .skel).
+export const MOD_SUFFIX = '__sts2ms';
+
+const importFile = (importer, type, remap, extra = '') =>
+  Buffer.from(`[remap]\n\nimporter="${importer}"\ntype="${type}"\npath="res://${remap}"\n${extra}`, 'utf8');
+const remapPath = (resPath, ext) => `.godot/imported/${path.posix.basename(resPath)}-${md5(`res://${resPath}`)}.${ext}`;
+
+export function privatePaths(asset, pageCount) {
+  const base = `${asset.folder}/${path.posix.basename(asset.id, '_skel_data.tres')}${MOD_SUFFIX}`;
+  const pageName = (i) => `${path.posix.basename(base)}${i ? `_${i + 1}` : ''}.png`;
+  return {
+    skel: `${base}.skel`,
+    atlas: `${base}.atlas`,
+    pages: Array.from({ length: pageCount }, (_, i) => `${asset.folder}/${pageName(i)}`),
+  };
 }
 
-// Page textures only (pages[i] goes to the i-th target page name).
-export async function buildPageFiles(pck, asset, pages) {
-  const names = targetPageNames(asset, pages.length);
-  const dir = path.posix.dirname(asset.atlasPath);
-  const files = [];
-  let templateImport = null;
-  for (let i = 0; i < pages.length; i++) {
-    const resPath = `${dir}/${names[i]}`;
-    if (i < asset.pages.length) {
-      const remap = await resolveImported(pck, asset.pages[i]);
-      const original = await readPckFile(pck, remap);
-      files.push({ path: remap, data: pngToCtex(pages[i], original) });
-    } else {
-      templateImport ??= (await readPckFile(pck, `${asset.pages[0]}.import`)).toString('utf8');
-      const remap = `.godot/imported/${names[i]}-${md5(`res://${resPath}`)}.ctex`;
-      const importText = templateImport
-        .split('\n')
-        .filter((l) => !/^uid=/.test(l) && !/^path\.[a-z0-9_]+=/.test(l))
-        .map((l) => (/^path=/.test(l) ? `path="res://${remap}"` : l))
-        .join('\n');
-      files.push({ path: `${resPath}.import`, data: Buffer.from(importText, 'utf8') });
-      files.push({ path: remap, data: pngToCtex(pages[i]) });
-    }
-  }
-  return files;
+function repointTres(text, from, to) {
+  return text.replace(/^\[ext_resource ([^\]]*)\]/gm, (line, attrs) => {
+    const m = attrs.match(/path="res:\/\/([^"]*)"/);
+    if (!m || !(m[1] in from)) return line;
+    const target = to[from[m[1]]];
+    return `[ext_resource ${attrs.replace(/\s*uid="[^"]*"/, '').replace(m[0], `path="res://${target}"`)}]`;
+  });
 }
 
 export async function buildReplacementFiles(pck, asset, repl) {
@@ -56,15 +50,37 @@ export async function buildReplacementFiles(pck, asset, repl) {
   if (pageCount !== repl.pages.length) {
     throw new Error(`atlas 페이지 ${pageCount}개인데 이미지가 ${repl.pages.length}개입니다`);
   }
-  const skelRemap = await resolveImported(pck, asset.skelPath);
-  const atlasRemap = await resolveImported(pck, asset.atlasPath);
-  const spatlas = parseSpatlas(await readPckFile(pck, atlasRemap));
-  spatlas.atlas_data = renameAtlasPages(repl.atlasText, targetPageNames(asset, pageCount));
-  return [
-    { path: skelRemap, data: repl.skel },
-    { path: atlasRemap, data: encodeSpatlas(spatlas) },
-    ...(await buildPageFiles(pck, asset, repl.pages)),
-  ];
+  const target = privatePaths(asset, pageCount);
+  const ownPaths = [target.skel, target.atlas, ...target.pages].flatMap((p) => [p, `${p}.import`]);
+  const clash = ownPaths.find((p) => pck.entries.has(p));
+  if (clash) throw new Error(`게임에 이미 있는 파일과 이름이 겹칩니다: ${clash}`);
+
+  const origSpatlas = parseSpatlas(await readPckFile(pck, await resolveImported(pck, asset.atlasPath)));
+  const templateCtex = await readPckFile(pck, await resolveImported(pck, asset.pages[0])).catch(() => undefined);
+  const tres = (await readPckFile(pck, asset.id)).toString('utf8');
+
+  const files = [];
+  const add = (p, data) => files.push({ path: p, data });
+  add(asset.id, Buffer.from(repointTres(tres, { [asset.skelPath]: 'skel', [asset.atlasPath]: 'atlas' }, target), 'utf8'));
+
+  const skelRemap = remapPath(target.skel, 'spskel');
+  add(`${target.skel}.import`, importFile('spine.skel', 'SpineSkeletonFileResource', skelRemap));
+  add(skelRemap, repl.skel);
+
+  const atlasRemap = remapPath(target.atlas, 'spatlas');
+  add(`${target.atlas}.import`, importFile('spine.atlas', 'SpineAtlasResource', atlasRemap));
+  add(atlasRemap, encodeSpatlas({
+    ...origSpatlas,
+    atlas_data: renameAtlasPages(repl.atlasText, target.pages.map((p) => path.posix.basename(p))),
+    source_path: `res://${target.atlas}`,
+  }));
+
+  target.pages.forEach((pageRes, i) => {
+    const ctexRemap = remapPath(pageRes, 'ctex');
+    add(`${pageRes}.import`, importFile('texture', 'CompressedTexture2D', ctexRemap, 'metadata={\n"vram_texture": false\n}\n'));
+    add(ctexRemap, pngToCtex(repl.pages[i], templateCtex));
+  });
+  return files;
 }
 
 export function makeManifest({ id, name, author, version, description }) {
