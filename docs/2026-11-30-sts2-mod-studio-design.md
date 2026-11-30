@@ -99,7 +99,7 @@ sts2-mod-studio/
   - atlas의 페이지 이름 집합 = 업로드된 PNG 파일명 집합 (모자라면 오류)
   - 원본 애니메이션 이름 ⊆ 교체본 애니메이션 이름 (빠지면 경고: 게임이 그 애니메이션을 호출하면 문제)
   - 바운딩 박스 크기를 원본과 비교해 2배 이상 차이 나면 경고 (스케일 실수 방지)
-  - **씬이 이름으로 참조하는 본/슬롯** (확인됨: 크리처 씬 71개가 `SpineBoneNode.bone_name` / `SpineSlotNode.slot_name`으로 파티클·이펙트를 붙임, 예: 아이언클래드 `spark_attach`). 서버가 `scenes/creature_visuals/<이름>.tscn`(및 rest_site/merchant 씬)을 파싱해 참조 이름 목록을 만들고, 교체본에 없으면 **강한 경고**(이펙트가 엉뚱한 곳에 뜨거나 안 뜸).
+  - **씬이 이름으로 참조하는 본/슬롯** (확인됨: 크리처 씬 71개가 `SpineBoneNode.bone_name` / `SpineSlotNode.slot_name`으로 파티클·이펙트를 붙임, 예: 아이언클래드 슬롯 `slash_mesh`, `eye_attach_slot`, axebot 본 `spark_attach`). 서버가 `scenes/creature_visuals/<이름>.tscn`(및 rest_site/merchant 씬)을 파싱해 참조 이름 목록을 만들고, 교체본에 없으면 **강한 경고**(이펙트가 엉뚱한 곳에 뜨거나 안 뜸).
   - **Spine 이벤트 이름**: 게임 C#이 `OnAnimationEvent`/`ConnectAnimationEvent`로 Spine 이벤트를 받고 `FindBone`도 쓴다(확인됨). 원본 skeleton의 이벤트 이름 ⊆ 교체본 이벤트 이름이 아니면 경고(타격 타이밍·효과음 누락 가능). C#에서 코드로 찾는 본 이름은 정적으로 다 알 수 없으므로, 원본 본 이름 중 교체본에 없는 것은 "참고" 수준으로 목록만 보여준다.
   - 검증 화면은 오류(빌드 막음: 버전, 페이지 누락) / 경고(빌드 허용) 두 단계.
 - 미리보기: 두 플레이어를 **같은 월드 스케일/카메라**로 맞춰 크기 차이가 보이게 한다.

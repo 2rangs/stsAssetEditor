@@ -193,7 +193,7 @@ sts2-mod-studio/
 - [ ] **Step 1: Failing test** `projects.test.js`: `setReplacement` with a 4.1 skel returns `ok:false` and error mentions `4.2`; with atlas referencing `a.png,b.png` but only `a.png` uploaded → `ok:false`, error names `b.png`; valid set → files exist on disk.
 - [ ] **Step 2:** Implement; `npm test` → PASS.
 - [ ] **Step 3:** Editor right pane: drop zone (multi-file), then second SpinePlayer on the replacement; both players share the animation dropdown and use the same viewport (`viewport: {x,y,width,height}` computed from the original's setup-pose bounds) so size differences are visible. Validation panel shows errors (red), warnings (amber), info (grey). "원본 zip 다운로드" button (`GET /api/assets/:id/orig.zip` — store-only zip writer in `server/zip.js`, skel+atlas+PNG pages).
-- [ ] **Step 4:** Verify in browser pane by uploading Ironclad's own extracted files from `ironclad_extracted/animations/characters/ironclad/` as the replacement: zero errors/warnings, identical playback. Upload `architect` files onto Ironclad: warnings list missing `spark_attach` and animation differences. Commit `feat: upload, validation, side-by-side preview`.
+- [ ] **Step 4:** Verify in browser pane by uploading Ironclad's own extracted files from `ironclad_extracted/animations/characters/ironclad/` as the replacement: zero errors/warnings, identical playback. Upload `architect` files onto Ironclad: warnings list missing slots `slash_mesh`/`eye_attach_slot` and animation differences. Commit `feat: upload, validation, side-by-side preview`.
 
 ### Task 9: Mod page — build, install, uninstall
 
