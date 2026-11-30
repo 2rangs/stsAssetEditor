@@ -213,3 +213,19 @@ test('NovelAI settings never echo the token; generate proxies to NovelAI', async
   assert.equal(seenAuth, 'Bearer pst-secret');
   assert.deepEqual(Buffer.from(gen.body.images[0], 'base64'), png);
 });
+
+test('replacement files are also served under a versioned path (cache busting for the Spine player)', async () => {
+  const { j } = await start({ platform: 'darwin', home: tmp(), env: {} });
+  await j('POST', '/api/projects', { id: 'm7' });
+  const sk = Buffer.concat([Buffer.alloc(8, 1), Buffer.from([7]), Buffer.from('4.2.43'), Buffer.alloc(8)]);
+  const files = [
+    { name: 'h.skel', b64: sk.toString('base64') },
+    { name: 'h.atlas', b64: Buffer.from('h.png\nsize:4,4\nr\nbounds:0,0,4,4\n').toString('base64') },
+    { name: 'h.png', b64: solidPng(4, 4, [1, 2, 3, 255]).toString('base64') },
+  ];
+  const aid = encodeURIComponent('animations/monsters/architect/architect_skel_data.tres');
+  await j('PUT', `/api/projects/m7/replacements/${aid}`, { files });
+  const png = await j('GET', `/api/projects/m7/replacements/${aid}/v/123/h.png`);
+  assert.equal(png.status, 200);
+  assert.equal(png.type, 'image/png');
+});

@@ -51,3 +51,11 @@ test('fitRect keeps aspect (contain) or fills the part box (stretch)', () => {
   assert.deepEqual(fitRect(100, 50, 400, 100, 'stretch'), { dw: 100, dh: 50 });
   assert.deepEqual(fitRect(100, 50, 10, 10, 'cover'), { dw: 100, dh: 100 });
 });
+
+test('parses offsets (trimmed whitespace) with defaults', () => {
+  const pages = parseAtlasRegions(ironAtlas());
+  const belt2 = pages[0].regions.find((r) => r.name === 'belt 2');
+  assert.deepEqual([belt2.ox, belt2.oy, belt2.ow, belt2.oh], [0, 1, 26, 36]);
+  const backMask = pages[0].regions.find((r) => r.name === 'back mask');
+  assert.deepEqual([backMask.ox, backMask.oy, backMask.ow, backMask.oh], [0, 0, 56, 49]);
+});

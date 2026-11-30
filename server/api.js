@@ -116,7 +116,9 @@ export function createApp({ root, webDir, pathOpts, novelaiEndpoint = DEFAULT_EN
 
   async function route(req, res, parts) {
     const m = req.method;
-    const [, api, a1, a2, a3, a4, a5] = parts; // '', 'api', ...
+    let [, api, a1, a2, a3, a4, a5] = parts; // '', 'api', ...
+    // /api/projects/:p/replacements/:a/v/:version/:file → same file; the version only makes the URL unique.
+    if (a1 === 'projects' && a3 === 'replacements' && a5 === 'v' && parts[8]) a5 = parts[8];
     if (api !== 'api') return serveStatic(res, webDir, parts.slice(1).join('/'));
 
     if (a1 === 'config') {

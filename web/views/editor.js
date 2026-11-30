@@ -2,6 +2,7 @@ import { api, h, toast, state, onLeave, createProjectFlow, renderProjectPicker }
 import { assetUrl, displayName, CATEGORY_LABEL } from './browser.js';
 import { compare, summarize, suggestMapping } from './validate.js';
 import { createPartsMap, regionOutlines } from './partsmap.js';
+import { createRepaintPanel } from './aipanel.js';
 
 const IDLE_CANDIDATES = ['idle_loop', 'idle', 'Idle'];
 const basename = (p) => p.split('/').pop();
@@ -296,6 +297,26 @@ export async function renderEditor(view, assetId) {
     await state.loadProject();
   }
 
+  // Write several repainted pages into an original-based replacement (created from the game files if needed).
+  async function applyRepaintedPages(pagesMap) {
+    if (!state.project) { createProjectFlow(); throw new Error('먼저 모드 프로젝트를 만들거나 고르세요'); }
+    const rep = state.project.replacements[asset.id];
+    if (!rep?.basedOnOriginal) {
+      if (rep && !confirm('지금 교체본을 지우고, 원본을 바탕으로 새 교체본을 만들어 다시 칠한 그림을 넣을까요?')) throw new Error('취소했습니다');
+      await createFromOriginal();
+    }
+    for (const [name, c] of pagesMap) await api('PUT', `${repUrl()}/page`, { name, b64: c.toDataURL('image/png').split(',')[1] });
+    await state.loadProject(); renderProjectPicker();
+    await showReplacement();
+    partsMap.showSide('repl');
+  }
+
+  const repaintPanel = createRepaintPanel({
+    data: () => players.orig?.skeleton.data,
+    base, atlasName: basename(asset.atlasPath),
+    applyPages: applyRepaintedPages,
+  });
+
   async function applyPartPage(side, pageName, b64) {
     if (!state.project) { createProjectFlow(); throw new Error('먼저 모드 프로젝트를 만들거나 고르세요'); }
     let rep = state.project.replacements[asset.id];
@@ -494,7 +515,8 @@ export async function renderEditor(view, assetId) {
         await state.loadProject(); renderProjectPicker(); showReplacement();
       } }, '교체 해제'));
     replSide.replaceChildren(head, tools, scaleControls(rep), replEl, markerLayers.repl, replMissing);
-    const rbase = `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}/`;
+    // A fresh path segment each time: the Spine player caches textures by URL, and atlas pages resolve relative to the atlas.
+    const rbase = `/api/projects/${state.project.id}/replacements/${encodeURIComponent(asset.id)}/v/${Date.now()}/`;
     try {
       const p = await mountPlayer(replEl, { skel: rbase + encodeURIComponent(rep.skel), atlas: rbase + encodeURIComponent(rep.atlas) });
       players.repl = p;
@@ -533,9 +555,11 @@ export async function renderEditor(view, assetId) {
           h('dt', {}, '페이지'), h('dd', {}, asset.pages.map((p, i) => [i ? ', ' : '', h('a', { href: base + basename(p), target: '_blank' }, basename(p))])),
           h('dt', {}, '씬'), h('dd', {}, asset.scenes.join(', ') || '없음'),
           h('dt', {}, '이펙트 본/슬롯'), h('dd', {}, [...refs.bones, ...refs.slots].join(', ') || '없음')))),
+    h('section', { class: 'full' }, h('h2', {}, 'AI로 다시 칠하기'), repaintPanel.el),
     h('section', { class: 'full' }, h('h2', {}, '부위 지도'), partsMap.el),
   );
   renderChecks();
   await loadOriginal().catch((e) => { origMissing.hidden = false; origMissing.textContent = `원본을 재생하지 못했습니다: ${e.message}`; });
+  repaintPanel.render();
   await showReplacement();
 }

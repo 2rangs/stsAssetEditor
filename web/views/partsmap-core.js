@@ -12,6 +12,8 @@ export function parseAtlasRegions(text) {
   const finish = () => {
     if (!region) return;
     const turned = region.rotate === 90 || region.rotate === 270;
+    // offsets: where the trimmed image sits in the original (untrimmed) image, from the bottom-left.
+    region.ox ??= 0; region.oy ??= 0; region.ow ??= region.w; region.oh ??= region.h;
     region.pageW = turned ? region.h : region.w;
     region.pageH = turned ? region.w : region.h;
     page.regions.push(region);
@@ -32,6 +34,9 @@ export function parseAtlasRegions(text) {
     else if (key === 'xy') [region.x, region.y] = num(val);
     else if (key === 'size') [region.w, region.h] = num(val);
     else if (key === 'rotate') region.rotate = rot(val);
+    else if (key === 'offsets') [region.ox, region.oy, region.ow, region.oh] = num(val);
+    else if (key === 'offset') [region.ox, region.oy] = num(val);
+    else if (key === 'orig') [region.ow, region.oh] = num(val);
   }
   finish();
   return pages;

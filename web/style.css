@@ -179,3 +179,14 @@ section.full { margin-top: 1rem; }
 .images-flow .thumbs { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
 .images-flow figure { margin: 0; text-align: center; font-size: .75rem; }
 .images-flow img { max-height: 120px; max-width: 120px; background: repeating-conic-gradient(#2a3447 0 25%, #222b3c 0 50%) 0 0 / 12px 12px; }
+
+/* AI repaint */
+.aipanel textarea { width: 100%; resize: vertical; }
+.aipanel label.stack { display: flex; flex-direction: column; gap: .2rem; margin: .4rem 0; font-size: .9rem; color: var(--ink-dim); }
+.aipanel .chips { display: flex; gap: .35rem; flex-wrap: wrap; }
+.aipanel label.check { margin-left: .5rem; }
+.ai-row { display: flex; gap: .6rem; flex-wrap: wrap; }
+.ai-row figure { margin: 0; text-align: center; font-size: .8rem; color: var(--ink-dim); }
+.ai-row .pair { display: flex; gap: 2px; }
+.ai-thumb { height: 220px; width: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.aipanel h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
